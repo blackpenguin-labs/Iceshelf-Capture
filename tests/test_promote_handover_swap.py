@@ -12,6 +12,7 @@ import os
 import pytest
 
 from iceshelf_capture import promote_move
+from iceshelf_capture.errors import CaptureError
 from iceshelf_capture.models_promote import PromoteReceipt
 from iceshelf_capture.promote import Promoter
 from iceshelf_capture.promote_move import new_id
@@ -28,6 +29,33 @@ def symlink(path, tmp_path):
 
 def fifo(path, tmp_path):
     os.mkfifo(path)
+
+
+class Crash(Exception):
+    """Stands in for a process that dies at the patched step."""
+
+
+def symlink_on_the_inspected_inode(staging, tmp_path):
+    """A record whose inspected identity is forged on a staged symlink's (dev, inode).
+
+    ext4 gives a swapped-in symlink the inode number of the file it replaced. Forging the
+    identity runs that case on filesystems that never reuse an inode number at once (btrfs,
+    tmpfs) as well.
+    """
+    data = b"%PDF-1.7 inspected bytes\n"
+    symlink(staging / "a.pdf", tmp_path)
+    link = os.stat(staging / "a.pdf", follow_symlinks=False)
+    record = PromoteReceipt(
+        id=new_id(),
+        staging_name="a.pdf",
+        staging_name_hex=b"a.pdf".hex(),
+        identity=(link.st_dev, link.st_ino, len(data), link.st_mtime_ns, link.st_ctime_ns),
+        sha256=sha256(data),
+        size_bytes=len(data),
+        page_count=1,
+        state="promoting",
+    )
+    return record, link
 
 
 def assert_back_in_staging(receipt, roots, moved):
@@ -50,28 +78,10 @@ def assert_back_in_staging(receipt, roots, moved):
 
 
 def test_a_symlink_on_the_inspected_inode_number_goes_back_to_staging(roots, tmp_path):
-    """ext4 gives a swapped-in symlink the inode number of the file it replaced.
-
-    The record's identity is forged on the symlink's (dev, inode), so the case runs on
-    filesystems that never reuse an inode number at once (btrfs, tmpfs) as well. Without the
-    fix, hashing the symlink raised OSError(ELOOP) out of the hand-over and stopped the
-    promoter.
-    """
+    """Without the fix, hashing the symlink raised OSError(ELOOP) and stopped the promoter."""
     staging, spool, _ = roots
-    data = b"%PDF-1.7 inspected bytes\n"
     with Promoter(*roots, quiet=0) as promoter:
-        symlink(staging / "a.pdf", tmp_path)
-        link = os.stat(staging / "a.pdf", follow_symlinks=False)
-        record = PromoteReceipt(
-            id=new_id(),
-            staging_name="a.pdf",
-            staging_name_hex=b"a.pdf".hex(),
-            identity=(link.st_dev, link.st_ino, len(data), link.st_mtime_ns, link.st_ctime_ns),
-            sha256=sha256(data),
-            size_bytes=len(data),
-            page_count=1,
-            state="promoting",
-        )
+        record, link = symlink_on_the_inspected_inode(staging, tmp_path)
         receipt = promoter.handover.promote(record)
         assert_back_in_staging(receipt, roots, link)
         assert not list(spool.iterdir())
@@ -82,6 +92,37 @@ def test_a_symlink_on_the_inspected_inode_number_goes_back_to_staging(roots, tmp
         report = restarted.round()
         assert report.blocked == ("a.pdf",) and not report.quarantined
     assert (tmp_path / "target.pdf").read_bytes() == b"untouched"
+
+
+def test_a_crash_before_the_receipt_leaves_the_promotion_unresolved(roots, tmp_path, monkeypatch):
+    """The rollback precedes the terminal receipt, so the receipt never claims staging early.
+
+    A crash between the two leaves the promoting receipt open. Recovery cannot prove where the
+    inspected bytes are and stops for an operator, as for a regular replacement, without moving
+    the entry. With the receipt first, a crash would leave a terminal receipt that claims staging
+    while the entry is still in the hidden spool directory, where no recovery looks again.
+    """
+    staging, _, state = roots
+    with Promoter(*roots, quiet=0) as promoter:
+        record, _ = symlink_on_the_inspected_inode(staging, tmp_path)
+        publish = promoter.handover.receipt
+
+        def crash(receipt):
+            if receipt.state == "quarantined":
+                raise Crash
+            return publish(receipt)
+
+        monkeypatch.setattr(promoter.handover, "receipt", crash)
+        with pytest.raises(Crash):
+            promoter.handover.promote(record)
+    assert (staging / "a.pdf").is_symlink()
+    with pytest.raises(CaptureError, match="unresolved") as error:
+        with Promoter(*roots, quiet=0):
+            pass
+    assert f"{record.id}.promoting.json" in str(error.value)
+    assert (staging / "a.pdf").is_symlink()
+    assert not list((state / "quarantine").iterdir())
+    assert [path.name for path in (state / "receipts").iterdir()] == [f"{record.id}.promoting.json"]
 
 
 @pytest.mark.parametrize("make", [symlink, fifo], ids=["symlink", "fifo"])

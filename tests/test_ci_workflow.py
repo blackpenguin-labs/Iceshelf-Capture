@@ -98,8 +98,11 @@ def test_a_probe_that_cannot_build_the_sandbox_exits_nonzero(tmp_path):
 
 
 def test_the_required_jobs_keep_their_names():
-    """The branch rule requires four contexts by job name; a renamed job leaves its check absent."""
-    assert {"scope", "core", "isolation-preflight"} <= job_names(WORKFLOW)
+    """The ruleset on main requires scope, fast, core, isolation-preflight, and docs by job name.
+
+    A renamed job leaves its required check absent, so no pull request could merge.
+    """
+    assert {"scope", "fast", "core", "isolation-preflight"} <= job_names(WORKFLOW)
     assert job_names(WORKFLOW.with_name("docs.yml")) == {"docs"}
     assert job_names(WORKFLOW) == {
         "scope",
@@ -110,8 +113,12 @@ def test_the_required_jobs_keep_their_names():
     }
 
 
-def test_a_failed_scope_job_still_runs_core():
-    conditions = [line.strip() for line in job("core") if line.startswith("    if:")]
+@pytest.mark.parametrize("name", ["core", "isolation-preflight", "isolation-container"])
+def test_a_failed_scope_job_still_runs_the_gated_jobs(name):
+    """#11: a skipped job reports success, so only a successful scope may skip one."""
+    body = job(name)
+    assert [line.strip() for line in body if line.startswith("    needs:")] == ["needs: scope"]
+    conditions = [line.strip() for line in body if line.startswith("    if:")]
     assert conditions == [
         "if: ${{ !cancelled() && (needs.scope.result != 'success' "
         "|| needs.scope.outputs.code == 'true') }}"
@@ -241,12 +248,27 @@ def write(repo: Path, *names: str) -> None:
         (repo / name).write_text("changed\n")
 
 
+DOCUMENTATION = (
+    "docs/a.md",
+    "docs/new/deep.md",
+    "openwiki/p.md",
+    "openwiki/new/deep.md",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    ".github/ISSUE_TEMPLATE/01-bug.yml",
+    ".github/pull_request_template.md",
+)
+
+
 @pytest.mark.parametrize(
     "names",
     [
-        ("docs/a.md",),
-        ("docs/new/deep.md",),
+        *((name,) for name in DOCUMENTATION),
         ("docs/a.md", "docs/new/deep.md"),
+        ("docs/a.md", "openwiki/p.md"),
+        DOCUMENTATION,
     ],
 )
 def test_documentation_changes_skip_core(repo, names):
@@ -268,10 +290,18 @@ def test_documentation_changes_skip_core(repo, names):
         ("scripts/check.sh",),
         ("unknown/new.bin",),
         ("docsx/lookalike.md",),
+        ("openwikix/lookalike.md",),
         ("docs",),
         ("docs/a.md", "src/x.py"),
-        ("openwiki/p.md",),
-        ("docs/a.md", "openwiki/p.md"),
+        ("README.md", "docs/a.md"),
+        ("openwiki/p.md", "src/x.py"),
+        ("CONTRIBUTING.md", ".github/workflows/ci.yml"),
+        (".github/dependabot.yml",),
+        (".github/ISSUE_TEMPLATEx/a.yml",),
+        ("pull_request_template.md",),
+        ("src/AGENTS.md",),
+        ("AGENTS.md.orig",),
+        ("SECURITY.mdx",),
     ],
 )
 def test_code_and_unknown_paths_run_core(repo, names):
@@ -289,7 +319,8 @@ def test_code_and_unknown_paths_run_core(repo, names):
         ("src/x.py", "docs/x.py", "code=true"),
         ("docs/a.md", "src/a.md", "code=true"),
         ("docs/a.md", "docs/b.md", "code=false"),
-        ("docs/a.md", "openwiki/a.md", "code=true"),
+        ("docs/a.md", "openwiki/a.md", "code=false"),
+        ("README.md", "docs/README.md", "code=true"),
     ],
 )
 def test_a_move_counts_on_both_sides(repo, source, target, expected):
@@ -318,7 +349,15 @@ def test_an_empty_diff_runs_core(repo):
     assert scope(repo, git(repo, "rev-parse", "HEAD")) == "code=true"
 
 
-# --- the fast job is a signal of its own, not a fifth gate ----------------------------------
+# --- the fast job gates every change and holds the documentation contract tests -------------
+
+# #11: these files read docs/; core skips a documentation-only change, so fast must run them.
+DOCUMENTATION_CONTRACT_TESTS = (
+    "tests/test_consumer_contract.py",
+    "tests/test_error_catalogue.py",
+    "tests/test_license_inventory.py",
+    "tests/test_readiness_contract.py",
+)
 
 
 def fast_selection() -> list[str]:
@@ -335,6 +374,21 @@ def test_the_fast_job_depends_on_no_other_job_and_keeps_its_own_group():
     group = body[start + 1].strip()
     assert group == "group: ci-fast-${{ github.event.pull_request.number || github.run_id }}"
     assert "ICESHELF_CAPTURE_TEST_ISOLATION" not in "\n".join(body)
+
+
+def test_fast_holds_the_documentation_contract_tests():
+    assert set(DOCUMENTATION_CONTRACT_TESTS) <= set(fast_selection())
+
+
+def test_every_test_that_joins_a_documentation_path_is_listed():
+    """A new test reading docs/ belongs in the list above, or a docs-only change can break it."""
+    needle = "/ " + '"docs"'
+    readers = {
+        f"tests/{path.name}"
+        for path in sorted((ROOT / "tests").glob("test_*.py"))
+        if needle in path.read_text()
+    }
+    assert readers and readers <= set(DOCUMENTATION_CONTRACT_TESTS)
 
 
 def test_every_fast_selection_names_an_existing_test():

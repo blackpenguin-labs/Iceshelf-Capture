@@ -168,3 +168,21 @@ counts against the organization's included Actions minutes. Measured on the firs
 strict suite 26:45 for 3739 tests, and each `isolation-container` leg about a minute. The
 timeouts are 45 minutes for `core`, 5 for `isolation-preflight`, and 10 for
 `isolation-container`.
+
+Amendment (2026-12-07, #11, documentation-only changes): this supersedes the statements that
+`isolation-preflight` reports on every change (amendment of 2026-11-10) and that `fast` is not a
+required check (amendment of 2026-11-10, `fast`). A change counts as documentation-only when
+every changed path is under `docs/` or `openwiki/`, is `AGENTS.md`, `CLAUDE.md`,
+`CONTRIBUTING.md`, or `SECURITY.md` in the repository root, or is an issue or pull request
+template under `.github/` (owner decision 2026-12-07). `README.md` stays code, because it is the
+package's readme and becomes wheel metadata; so does the rest of `.github/`. For such a change,
+`isolation-preflight` and `isolation-container` are skipped like `core`: both need `scope` and
+carry its condition, so a failed `scope` job still runs them, and a job skipped by its condition
+reports success to a required check. A documentation-only change changes neither the sandbox,
+its profiles, nor any code a worker runs, so it needs no isolation evidence. `fast` becomes a
+required check (owner decision 2026-12-07). It holds every contract test that reads a
+documentation file (`tests/test_consumer_contract.py`, `tests/test_error_catalogue.py`,
+`tests/test_license_inventory.py`, `tests/test_readiness_contract.py`), so a documentation-only
+change cannot break them while `core` is skipped; `tests/test_ci_workflow.py` fails for a test
+file that joins a path under `docs/` and is missing from that list. The required checks of the
+ruleset on `main` are `scope`, `fast`, `core`, `isolation-preflight`, and `docs` (#8).

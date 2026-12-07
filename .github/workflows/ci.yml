@@ -83,8 +83,11 @@ jobs:
     # installs bubblewrap, libseccomp, and Tesseract deu/eng/osd itself. Each job gets a fresh
     # VM, so no core job waits for another one and no queue is needed.
     runs-on: ubuntu-24.04
-    # Provisional until the first hosted run is measured.
-    timeout-minutes: 90
+    # Measured 2026-12-07 on the first hosted run (47848093274, job 146729269626): the VM has
+    # 2 CPUs, provisioning takes 15 s, and the strict suite 26:45 with 2 workers (3739 tests).
+    # The steps after pytest took 39 s on the archive's 4-CPU runner, so a green job takes
+    # about 30 minutes; 45 leaves half again for a slower VM.
+    timeout-minutes: 45
     env:
       # ADR 0002: the suite runs through strict workers; strict tests fail rather than skip.
       # Missing Tesseract data fails the marked OCR tests under CI=true (#110).
@@ -230,8 +233,9 @@ jobs:
     # Ubuntu 24.04 runner as a check of its own. It runs on every change, also when core is
     # skipped for a docs-only one. This job and core run on different VMs, so core provisions
     # and probes its own runner with the same two scripts before it installs anything else.
+    # Measured 2026-12-07: 19 s, of which provisioning takes 13 s.
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -248,9 +252,9 @@ jobs:
     # The base selects the bubblewrap version: 0.9 (Ubuntu 24.04) and 0.12 (Debian 13, #70).
     # #92 made the job conditional while hosted runners did not start for the archive (account
     # billing). With every job on hosted runners (ADR 0002, amendment 2026-12-07) it runs on
-    # every push and pull request again.
+    # every push and pull request again. Measured 2026-12-07: about one minute per leg.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:

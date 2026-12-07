@@ -47,9 +47,9 @@ the clean wheel/entry-point smoke check outside the source tree. Prose/template-
 need focused content/link/syntax checks rather than artificial runtime tests.
 Report PASS/FAIL/NOT_RUN honestly with evidence or a reason.
 
-CI reports six jobs on a pull request, each on a GitHub-hosted Ubuntu 24.04 runner. `scope`,
+CI runs six jobs on a pull request, each on a GitHub-hosted Ubuntu 24.04 runner. `scope`,
 `core`, `isolation-preflight`, and `docs` are the required checks. `isolation-container` checks
-strict isolation in the documented container setup. `fast` is an early signal and not required:
+strict isolation in the documented container setup and reports one check per container base. `fast` is an early signal and not required:
 ruff, `scripts/check-workflows.sh`, and a short list of contract tests that start no worker and
 need no OCR data or model. It waits for no other job and also runs on a docs-only change, where
 `core` is skipped. A green `fast` is not merge evidence; `core` carries the

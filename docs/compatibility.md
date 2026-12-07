@@ -76,7 +76,8 @@ can run before Capture is installed and checks the host's isolation facilities.
    newest admitted release, so without the pin the lowest one would run nowhere in CI once the
    lock moved past it (#206). It fails unless exactly 5.14.0 is installed and the ink engine
    records PDFium 156 from `pdfium-binaries`, and runs the same three examples.
-   The full suite does not run on 3.14 in CI: it would add a second strict suite to every run.
+   The full suite does not run on 3.14 in CI: it would add a second strict suite of about
+   27 minutes to every run.
 3. **Measured combinations.** A full strict suite run in a disposable environment, recorded in
    the table below with its revision. Repeat it for the affected rows when a dependency range,
    the Python window, or the isolation code changes.

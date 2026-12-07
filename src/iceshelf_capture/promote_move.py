@@ -166,13 +166,18 @@ class Handover:
         target = quarantine_target_name(record.id, name)
         self._rename(name, target, self.staging if source is None else source, self.quarantine)
         fault_point("promote-after-quarantine-move")
-        moved = identity_of(os.stat(target, dir_fd=self.quarantine, follow_symlinks=False))
-        # Rename changes ctime, but not dev, inode, size, or mtime.
-        if moved[:4] != identity[:4]:
+        info = os.stat(target, dir_fd=self.quarantine, follow_symlinks=False)
+        moved = identity_of(info)
+        # Rename changes ctime, but not dev, inode, size, or mtime. A changed entry that is
+        # not a regular file cannot be the inspected file changed in place, even on the freed
+        # inode number that ext4 hands to the next new entry at once.
+        changed = moved[:4] != identity[:4]
+        replaced = moved[:2] != identity[:2] or (changed and not stat.S_ISREG(info.st_mode))
+        if changed:
             # Only restore a replacement inode. An in-place writer still targets
             # the quarantined file, so its old completion evidence is unsafe.
             if (
-                moved[:2] != identity[:2]
+                replaced
                 and fresh
                 and self.restore is not None
                 and self.restore(name, target, moved)

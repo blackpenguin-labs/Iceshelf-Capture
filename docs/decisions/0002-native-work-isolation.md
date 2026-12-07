@@ -163,4 +163,8 @@ count is the VM's CPU count, at most 4. The condition on `isolation-container` (
 because its cause, hosted runners that did not start for the archive, does not hold here: the
 job runs on every push and pull request again, so each pull request carries the container
 evidence for the AppArmor and seccomp profiles. While the repository is private, every run
-counts against the organization's included Actions minutes.
+counts against the organization's included Actions minutes. Measured on the first hosted run
+(47848093274): the VM has 2 CPUs and runs 2 workers, provisioning takes about 15 seconds, the
+strict suite 26:45 for 3739 tests, and each `isolation-container` leg about a minute. The
+timeouts are 45 minutes for `core`, 5 for `isolation-preflight`, and 10 for
+`isolation-container`.

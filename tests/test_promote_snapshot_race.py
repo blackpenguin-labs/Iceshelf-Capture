@@ -59,6 +59,42 @@ def test_symlink_left_in_staging_is_blocked_on_the_next_round(roots, source, mon
         assert not list(spool.iterdir())
 
 
+def test_a_symlink_on_the_freed_inode_number_goes_back_to_staging(roots, tmp_path):
+    """ext4 gives the symlink of a swap the inode number of the file it replaced.
+
+    The identity of the inspected regular file is forged on the symlink's (dev, inode), so the
+    case runs on filesystems that never reuse inode numbers at once (btrfs, tmpfs) as well.
+    """
+    staging, _, state = roots
+    target = tmp_path / "target.pdf"
+    target.write_bytes(b"untouched")
+    with Promoter(*roots, quiet=0) as promoter:
+        (staging / "a.pdf").symlink_to(target)
+        link = os.stat(staging / "a.pdf", follow_symlinks=False)
+        inspected = (link.st_dev, link.st_ino, 4096, link.st_mtime_ns - 1, link.st_ctime_ns)
+        assert promoter.handover.quarantine_file("a.pdf", inspected, "unstable") is None
+        assert (staging / "a.pdf").is_symlink()
+        assert not list((state / "quarantine").iterdir())
+        assert promoter.round().blocked == ("a.pdf",)
+        assert target.read_bytes() == b"untouched"
+
+
+def test_a_regular_file_changed_in_place_stays_quarantined(roots, source):
+    """Contrast: the same inode with other bytes is an in-place writer, not a replacement."""
+    staging, _, state = roots
+    with Promoter(*roots, quiet=0) as promoter:
+        (staging / "a.pdf").write_bytes(source.read_bytes())
+        info = os.stat(staging / "a.pdf")
+        inspected = (info.st_dev, info.st_ino, info.st_size + 1, info.st_mtime_ns, info.st_ctime_ns)
+        receipt = promoter.handover.quarantine_file("a.pdf", inspected, "empty")
+        assert receipt is not None and receipt.reason == "unstable" and receipt.sha256 is None
+        assert tuple(receipt.identity[:4]) == inspected[:2] + (info.st_size, info.st_mtime_ns)
+        assert not (staging / "a.pdf").exists()
+        assert [path.name for path in (state / "quarantine").iterdir()] == [
+            receipt.location.removeprefix("quarantine/")
+        ]
+
+
 def test_snapshot_other_open_error_propagates(roots, source, monkeypatch):
     staging, _, _ = roots
     with Promoter(*roots, quiet=0) as promoter:

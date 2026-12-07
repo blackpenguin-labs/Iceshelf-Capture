@@ -143,3 +143,24 @@ locations with the isolated interpreter's locations under the existing read-only
 An installation that resolves a different copy or misses a required module fails before a
 document job starts. The [installation guidance](../compatibility.md#python-installation-for-strict-workers)
 describes the supported layout and the fixed diagnostic.
+
+Amendment (2026-12-07, GitHub-hosted runners): this repository has no self-hosted runner, and
+[ADR 0006](0006-public-release-as-iceshelf-capture.md) (decision 4) allows GitHub-hosted runners
+only. Every job of `ci.yml` and `docs.yml` runs on `ubuntu-24.04`; the label `capture-ci` and
+its actionlint configuration are gone. Ubuntu 24.04 keeps
+`kernel.apparmor_restrict_unprivileged_userns=1`, so `core` and `isolation-preflight` provision
+their VM with `scripts/ci-install-isolation.sh`: bubblewrap, libseccomp, Tesseract with `deu`,
+`eng`, and `osd`, and the AppArmor profile from the host prerequisite above, which grants
+`userns` to `/usr/bin/bwrap` and to no other program. The sysctl stays set, so every other
+program on the runner keeps the restriction, and the sandbox itself (namespaces,
+`--disable-userns`, dropped capabilities, seccomp) is unchanged. `core` runs the provisioning
+step and then `scripts/isolation-preflight.sh` before uv, Python, or any dependency is
+installed: each job gets a VM of its own, so the separate `isolation-preflight` check says
+nothing about the runner of `core`. Strict-mode tests still fail rather than skip under
+`CI=true`. The queue `capture-ci-core` (#83) only kept two strict suites off the shared host and
+is removed; `fast` keeps its group per pull request under the name `ci-fast-`. The xdist worker
+count is the VM's CPU count, at most 4. The condition on `isolation-container` (#92) is lifted,
+because its cause, hosted runners that did not start for the archive, does not hold here: the
+job runs on every push and pull request again, so each pull request carries the container
+evidence for the AppArmor and seccomp profiles. While the repository is private, every run
+counts against the organization's included Actions minutes.

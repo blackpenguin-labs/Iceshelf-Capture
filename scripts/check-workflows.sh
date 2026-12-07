@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Workflow check: actionlint on .github/workflows, with the repository's .github/actionlint.yaml
-# (runner labels and the one documented exception). Needs bash, git, curl, tar, and sha256sum;
-# no token. Network is used only to fetch the pinned actionlint on first use.
+# Workflow check: actionlint on .github/workflows with its defaults. Every job runs on a
+# GitHub-hosted runner label that actionlint knows, so the repository carries no actionlint
+# configuration. Needs bash, git, curl, tar, and sha256sum; no token. Network is used only to
+# fetch the pinned actionlint on first use.
 #
 #   scripts/check-workflows.sh    check every workflow file
 #

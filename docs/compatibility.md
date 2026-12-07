@@ -58,8 +58,8 @@ can run before Capture is installed and checks the host's isolation facilities.
   Since 0.1.0a20 such a build is reported correctly in the engine parameters, but it has not
   been measured.
 - Strict isolation on macOS or Windows; it is not implemented. Containers need the documented
-  seccomp and AppArmor settings, and the conditional `isolation-container` CI job is skipped
-  unless it is requested, so a skipped job is not a pass for a new image.
+  seccomp and AppArmor settings. The `isolation-container` CI job checks them for the two images
+  it builds, not for an image of the host's own.
 
 ## How the evidence is produced
 
@@ -76,12 +76,12 @@ can run before Capture is installed and checks the host's isolation facilities.
    newest admitted release, so without the pin the lowest one would run nowhere in CI once the
    lock moved past it (#206). It fails unless exactly 5.14.0 is installed and the ink engine
    records PDFium 156 from `pdfium-binaries`, and runs the same three examples.
-   The full suite does not run on 3.14 in CI: it takes up to 25 minutes on the shared runner.
+   The full suite does not run on 3.14 in CI: it would add a second strict suite to every run.
 3. **Measured combinations.** A full strict suite run in a disposable environment, recorded in
    the table below with its revision. Repeat it for the affected rows when a dependency range,
    the Python window, or the isolation code changes.
-4. **Containers.** The conditional `isolation-container` job, or its steps by hand on an
-   AppArmor host, when the image, bubblewrap, or the security profile changes.
+4. **Containers.** The `isolation-container` job on every push and pull request, or its steps by
+   hand on an AppArmor host, when the image, bubblewrap, or the security profile changes.
 
 Widening a range or the Python window needs a recorded run for the new combination first.
 A Dependabot update of `uv.lock` inside the declared ranges is covered by step 1.

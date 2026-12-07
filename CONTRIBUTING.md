@@ -47,19 +47,20 @@ the clean wheel/entry-point smoke check outside the source tree. Prose/template-
 need focused content/link/syntax checks rather than artificial runtime tests.
 Report PASS/FAIL/NOT_RUN honestly with evidence or a reason.
 
-CI reports five jobs on a pull request. `scope`, `core`, `isolation-preflight`, and `docs` are
-the required checks. `fast` is an early signal and not required: ruff,
-`scripts/check-workflows.sh`, and a short list of contract tests that start no worker and need
-no OCR data or model. It does not wait in the `core` queue and also runs on a docs-only
-change, where `core` is skipped. A green `fast` is not merge evidence; `core` carries the
+CI reports six jobs on a pull request, each on a GitHub-hosted Ubuntu 24.04 runner. `scope`,
+`core`, `isolation-preflight`, and `docs` are the required checks. `isolation-container` checks
+strict isolation in the documented container setup. `fast` is an early signal and not required:
+ruff, `scripts/check-workflows.sh`, and a short list of contract tests that start no worker and
+need no OCR data or model. It waits for no other job and also runs on a docs-only change, where
+`core` is skipped. A green `fast` is not merge evidence; `core` carries the
 strict suite, OCR, and the wheel smokes. Making `fast` required is a
 separate decision on the branch rule. `core` is skipped only when every changed path is under
 `docs/`; the entry points in the repository root (README.md, AGENTS.md,
 CLAUDE.md, CONTRIBUTING.md) are not, so a change to them runs `core`. After a workflow change, run
 `scripts/check-workflows.sh` (pinned, checksum-verified actionlint, cached under
 `~/.cache/iceshelf-capture/`; set `ACTIONLINT` to use another binary) and
-`uv run --no-sync pytest tests/test_ci_workflow.py`, which runs the scope rule against
-synthetic changes of every path class.
+`uv run --no-sync pytest tests/test_ci_workflow.py tests/test_ci_pinned_leg.py`, which runs
+the scope rule against synthetic changes of every path class.
 
 Tests use synthetic PDFs and default to `limits-only` workers locally; CI runs them with
 `ICESHELF_CAPTURE_TEST_ISOLATION=strict`. Hosts without bubblewrap or user namespaces skip the sandbox

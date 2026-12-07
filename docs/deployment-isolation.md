@@ -5,10 +5,11 @@ worker inside a bubblewrap sandbox. It fails closed: when the sandbox cannot be 
 processing stops with `ISOLATION_UNAVAILABLE`. Containers need explicit settings for this,
 because Docker's defaults block what bubblewrap needs. CI job `isolation-container` verifies
 the settings below on Ubuntu with AppArmor for bubblewrap 0.9 (Ubuntu 24.04) and 0.12
-(Debian 13), and that the defaults fail closed. Since 2026-10-31 that job runs only on
-`workflow_dispatch` or when the repository variable `ISOLATION_CONTAINER` is `true`, because
-GitHub-hosted runners did not start for the private repository (account billing). The job's
-steps passed by hand on an AppArmor host on 2026-10-31 for both bases.
+(Debian 13), and that the defaults fail closed. It runs on every push and pull request on a
+GitHub-hosted Ubuntu 24.04 runner. From 2026-10-31 until the move to GitHub-hosted runners on
+2026-12-07 it ran only on request, because hosted runners did not start for the archive
+repository (account billing); its steps passed by hand on an AppArmor host on 2026-10-31 for
+both bases.
 
 ## Evidence (2026-10-21)
 

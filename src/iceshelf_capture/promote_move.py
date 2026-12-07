@@ -230,16 +230,22 @@ class Handover:
         try:
             self._rename(name, name, self.staging, target)
             moved = os.stat(name, dir_fd=target, follow_symlinks=False)
-            # Rename changes ctime, so compare the inode and hash, not the old ctime.
+            # Rename changes ctime, so compare the inode and hash, not the old ctime. Only a
+            # regular file is hashed: ext4 can give a swapped-in symlink the inspected file's
+            # freed inode number, and opening it without following links raises ELOOP (#9).
+            regular = stat.S_ISREG(moved.st_mode)
             try:
-                stable = identity_of(moved)[:2] == record.identity[:2] and hash_file(
-                    name, dir_fd=target, limit=record.size_bytes
-                ) == (record.sha256, record.size_bytes)
+                stable = (
+                    regular
+                    and identity_of(moved)[:2] == record.identity[:2]
+                    and hash_file(name, dir_fd=target, limit=record.size_bytes)
+                    == (record.sha256, record.size_bytes)
+                )
             except CaptureError:
                 stable = False
             if not stable:
                 self._rename(name, name, target, self.staging)
-                # The receipt describes the bytes actually quarantined, not the inspected ones.
+                # The receipt describes the entry actually rolled back, not the inspected bytes.
                 current = identity_of(moved)
                 record = record.model_copy(
                     update={
@@ -249,7 +255,20 @@ class Handover:
                         "page_count": None,
                     }
                 )
-                result = self.quarantine_file(name, current, "unstable", record=record)
+                if regular:
+                    result = self.quarantine_file(name, current, "unstable", record=record)
+                else:
+                    # Like any non-regular entry in staging, it stays there and the next round
+                    # blocks it; it never enters quarantine (see quarantine_file).
+                    result = self.receipt(
+                        record.model_copy(
+                            update={
+                                "state": "quarantined",
+                                "reason": "unstable",
+                                "stayed_in_staging": True,
+                            }
+                        )
+                    )
                 os.rmdir(hidden, dir_fd=self.spool)
                 fsync_directory(self.spool)
                 return result

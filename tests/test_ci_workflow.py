@@ -1,82 +1,43 @@
 """The CI workflow keeps its probe order, its scope rule, and its job contract (ADR 0002, #98).
 
-The workflow is read as text: the dev environment carries no YAML parser, and the file keeps a
-plain two-space layout. A restructured file fails these tests instead of passing unseen.
+Every job runs on a GitHub-hosted runner (ADR 0006), provisions and probes its own VM before the
+strict suite, and keeps its pinned actions. The workflow is read as text through
+tests/ci_workflow_helpers.py.
 """
 
 import ast
-import json
 import os
 import re
-import shlex
 import subprocess
-import sys
-import textwrap
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
-from iceshelf_capture.native_raster import pdfium_build
+from tests.ci_workflow_helpers import (
+    ROOT,
+    WORKFLOW,
+    command,
+    has_key,
+    job,
+    job_names,
+    position,
+    steps,
+)
 
-ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 PREFLIGHT = "scripts/isolation-preflight.sh"
-STEP_KEY = r"^(?:      - |        ){}:"
-
-
-def job(name: str) -> list[str]:
-    lines = WORKFLOW.read_text().splitlines()
-    start = lines.index(f"  {name}:")
-    end = next((i for i in range(start + 1, len(lines)) if re.match(r"  \S", lines[i])), len(lines))
-    return lines[start + 1 : end]
-
-
-def steps(name: str) -> list[list[str]]:
-    body = job(name)
-    found: list[list[str]] = []
-    for line in body[body.index("    steps:") + 1 :]:
-        if line.startswith("      - "):
-            found.append([line])
-        elif found:
-            found[-1].append(line)
-    return found
-
-
-def has_key(step: list[str], key: str) -> bool:
-    return any(re.match(STEP_KEY.format(re.escape(key)), line) for line in step)
-
-
-def command(step: list[str]) -> str | None:
-    """The step's ``run`` value: one line, or the dedented block of ``run: |`` or ``run: >-``."""
-    for index, line in enumerate(step):
-        match = re.match(r"^(?:      - |        )run: (.*)$", line)
-        if match is None:
-            continue
-        if match.group(1) not in ("|", ">-"):
-            return match.group(1)
-        block = []
-        for following in step[index + 1 :]:
-            if following.strip() and not following.startswith(" " * 10):
-                break
-            block.append(following)
-        return textwrap.dedent("\n".join(block)) + "\n"
-    return None
-
-
-def position(found: list[list[str]], predicate) -> int:
-    matches = [index for index, step in enumerate(found) if predicate(step)]
-    assert len(matches) == 1, matches
-    return matches[0]
+PROVISION = "scripts/ci-install-isolation.sh"
+HOSTED = "ubuntu-24.04"
 
 
 # --- the strict suite is bound to a probe of its own runner ---------------------------------
 
 
-def test_core_probes_its_own_runner_before_it_installs_anything():
+def test_core_probes_its_own_runner_after_provisioning_and_before_uv():
+    """Checkout, provisioning, probe: nothing from uv, Python, or the lock runs before the probe."""
     found = steps("core")
+    provision = position(found, lambda step: command(step) == PROVISION)
     probe = position(found, lambda step: command(step) == PREFLIGHT)
-    assert probe == 1 and any("actions/checkout@" in line for line in found[0])
+    assert (provision, probe) == (1, 2) and any("actions/checkout@" in line for line in found[0])
     uses_uv = [
         index
         for index, step in enumerate(found)
@@ -92,9 +53,24 @@ def test_no_core_step_runs_after_a_failed_probe():
         assert not has_key(step, "continue-on-error"), step[0]
 
 
-def test_core_and_the_separate_check_run_the_same_script():
-    position(steps("isolation-preflight"), lambda step: command(step) == PREFLIGHT)
-    assert (ROOT / PREFLIGHT).is_file() and os.access(ROOT / PREFLIGHT, os.X_OK)
+def test_core_and_the_separate_check_provision_and_probe_with_the_same_scripts():
+    found = steps("isolation-preflight")
+    provision = position(found, lambda step: command(step) == PROVISION)
+    assert position(found, lambda step: command(step) == PREFLIGHT) == provision + 1
+    for script in (PROVISION, PREFLIGHT):
+        assert (ROOT / script).is_file() and os.access(ROOT / script, os.X_OK)
+
+
+def test_provisioning_grants_user_namespaces_to_bubblewrap_only():
+    """ADR 0002: the packages, one AppArmor profile attached to /usr/bin/bwrap, no sysctl."""
+    lines = [line for line in (ROOT / PROVISION).read_text().splitlines() if line[:1] != "#"]
+    install = next(line for line in lines if "apt-get install" in line).split()
+    packages = {"bubblewrap", "libseccomp2", "tesseract-ocr"}
+    packages |= {f"tesseract-ocr-{language}" for language in ("deu", "eng", "osd")}
+    assert packages <= set(install)
+    body = "\n".join(lines)
+    assert "'profile bwrap /usr/bin/bwrap flags=(unconfined) {' '  userns,' '}'" in body
+    assert "sysctl" not in body
 
 
 def test_a_probe_that_cannot_build_the_sandbox_exits_nonzero(tmp_path):
@@ -121,12 +97,6 @@ def test_a_probe_that_cannot_build_the_sandbox_exits_nonzero(tmp_path):
 # --- the required checks keep their names and their protective rules ------------------------
 
 
-def job_names(workflow: Path) -> set[str]:
-    lines = workflow.read_text().splitlines()
-    jobs = lines[lines.index("jobs:") + 1 :]
-    return {line.strip().removesuffix(":") for line in jobs if re.fullmatch(r"  [\w-]+:", line)}
-
-
 def test_the_required_jobs_keep_their_names():
     """The branch rule requires four contexts by job name; a renamed job leaves its check absent."""
     assert {"scope", "core", "isolation-preflight"} <= job_names(WORKFLOW)
@@ -148,15 +118,53 @@ def test_a_failed_scope_job_still_runs_core():
     ]
 
 
-def test_the_core_queue_is_unchanged():
+def test_core_runs_strict_on_a_vm_of_its_own_without_a_queue():
+    """The shared-host queue of #83 is gone: every hosted job gets a fresh VM."""
     body = job("core")
-    start = body.index("    concurrency:")
-    assert body[start + 1 : start + 4] == [
-        "      group: capture-ci-core",
-        "      cancel-in-progress: false",
-        "      queue: max",
-    ]
+    assert "    concurrency:" not in body
     assert "      ICESHELF_CAPTURE_TEST_ISOLATION: strict" in body
+
+
+# --- every job runs on a GitHub-hosted runner (ADR 0006, decision 4) -------------------------
+
+
+def runners(workflow: Path) -> dict[str, list[str]]:
+    """Each job's ``runs-on`` values, read as the workflow's two-space layout writes them."""
+    found: dict[str, list[str]] = {}
+    current = None
+    for line in workflow.read_text().splitlines():
+        if re.fullmatch(r"  [\w-]+:", line):
+            current = line.strip().removesuffix(":")
+        elif current and line.startswith("    runs-on:"):
+            found.setdefault(current, []).append(line.split(":", 1)[1].strip())
+    return found
+
+
+def off_hosted(workflow: Path) -> list[str]:
+    """Jobs not on exactly the hosted label, then every line that names a self-hosted pool."""
+    found = runners(workflow)
+    problems = [job for job in sorted(job_names(workflow)) if found.get(job) != [HOSTED]]
+    lines = workflow.read_text().splitlines()
+    return problems + [
+        line.strip() for line in lines if "self-hosted" in line or "capture-ci" in line
+    ]
+
+
+def test_every_job_runs_on_a_github_hosted_runner():
+    for workflow in (WORKFLOW, WORKFLOW.with_name("docs.yml")):
+        assert off_hosted(workflow) == [], workflow.name
+
+
+def test_a_self_hosted_label_is_found(tmp_path):
+    """Negative case: the archive's pool label, put back on one job, is reported."""
+    changed = WORKFLOW.read_text().replace(
+        f"    runs-on: {HOSTED}", "    runs-on: [self-hosted, linux, x64, capture-ci]", 1
+    )
+    (tmp_path / "ci.yml").write_text(changed)
+    assert off_hosted(tmp_path / "ci.yml") == [
+        "scope",
+        "runs-on: [self-hosted, linux, x64, capture-ci]",
+    ]
 
 
 # --- the scope rule, run as the workflow runs it --------------------------------------------
@@ -325,7 +333,7 @@ def test_the_fast_job_depends_on_no_other_job_and_keeps_its_own_group():
     assert not any(line.startswith("    if:") for line in body)
     start = body.index("    concurrency:")
     group = body[start + 1].strip()
-    assert group.startswith("group: capture-ci-fast-") and "capture-ci-core" not in group
+    assert group == "group: ci-fast-${{ github.event.pull_request.number || github.run_id }}"
     assert "ICESHELF_CAPTURE_TEST_ISOLATION" not in "\n".join(body)
 
 
@@ -338,104 +346,6 @@ def test_every_fast_selection_names_an_existing_test():
         functions = {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
         assert any(f.startswith("test_") for f in functions), path
         assert not name or name in functions, node
-
-
-# --- the lowest admitted pypdfium2 keeps a pinned fresh installation (#206) -----------------
-
-FRESH = "Fresh installations on the supported floor and current Python"
-PINNED_LEG = "Fresh installation pinned to pypdfium2 5.14.0 (PDFium 156, pdfium-binaries)"
-
-
-def named(found: list[list[str]], name: str) -> int:
-    return position(found, lambda step: step[0] == f"      - name: {name}")
-
-
-def pinned_leg() -> list[str]:
-    found = steps("core")
-    step = found[named(found, PINNED_LEG)]
-    assert "        shell: bash" in step
-    return (command(step) or "").splitlines()
-
-
-def test_the_pinned_leg_follows_the_fresh_installations_in_core():
-    found = steps("core")
-    assert named(found, PINNED_LEG) == named(found, FRESH) + 1
-    assert named(found, PINNED_LEG) > position(found, lambda step: command(step) == "uv build")
-
-
-def test_the_pinned_leg_installs_the_wheel_with_pypdfium2_5_14_0_on_python_3_14():
-    assert pinned_leg()[:4] == [
-        'cd "$RUNNER_TEMP/capture-smoke"',
-        'env="$RUNNER_TEMP/capture-native-pypdfium2-5.14.0"',
-        'uv venv "$env" --python 3.14',
-        'uv pip install --python "$env/bin/python" "$GITHUB_WORKSPACE"/dist/*.whl'
-        " pypdfium2==5.14.0",
-    ]
-
-
-def test_the_pinned_leg_checks_the_pin_before_and_after_the_strict_examples():
-    leg = pinned_leg()
-
-    def at(fragment: str) -> int:
-        matches = [index for index, line in enumerate(leg) if fragment in line]
-        assert len(matches) == 1, fragment
-        return matches[0]
-
-    smoke = at("examples/native_smoke.py")
-    order = [at("version('pypdfium2')"), at("PDFIUM_INFO"), smoke, at("json.load")]
-    order += [at("examples/neutral_consumer.py"), at("examples/error_report_smoke.py")]
-    assert order == sorted(order)
-    assert leg[smoke].endswith(" sample.pdf --ocr eng \\") and "--isolation" not in "\n".join(leg)
-    assert "test -s host-5.14.0/job/run/COMPLETE" in leg
-
-
-def fake_pypdfium2(root: Path, release: str, tag: tuple[int, ...], origin: str) -> dict:
-    """Metadata and ``PDFIUM_INFO`` of a stand-in, and the native_smoke record it would give."""
-    info = root / f"pypdfium2-{release}.dist-info"
-    info.mkdir(parents=True)
-    (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: pypdfium2\nVersion: {release}\n")
-    (root / "pypdfium2").mkdir()
-    (root / "pypdfium2" / "__init__.py").write_text("")
-    fields = {"api_tag": tag, "n_commits": 0, "hash": None, "flags": (), "origin": origin}
-    (root / "pypdfium2" / "version.py").write_text(
-        f"from types import SimpleNamespace\nPDFIUM_INFO = SimpleNamespace(**{fields!r})\n"
-    )
-    version, build = pdfium_build(SimpleNamespace(**fields))
-    ink = {"name": "pdfium", "version": version, "parameters": build}
-    return {"packages": {"pypdfium2": release}, "engines": {"ink": ink}}
-
-
-@pytest.mark.parametrize(
-    "release,tag,origin,passes",
-    [
-        ("5.14.0", (156, 0, 8076, 0), "pdfium-binaries", (True, True, True)),
-        ("5.15.2", (159, 0, 8149, 0), "sourcebuild-toolchained", (False, False, False)),
-        ("5.14.0", (156, 0, 8076, 0), "sourcebuild-toolchained", (True, False, False)),
-        ("5.14.0", (159, 0, 8149, 0), "pdfium-binaries", (True, False, False)),
-    ],
-)
-def test_the_pinned_leg_accepts_only_5_14_0_with_pdfium_156_from_pdfium_binaries(
-    tmp_path, release, tag, origin, passes
-):
-    """Run the leg's three checks as written against a stand-in found before the real package."""
-    record = fake_pypdfium2(tmp_path / "site", release, tag, origin)
-    checks = [line for line in pinned_leg() if line.startswith('"$env/bin/python" -c ')]
-    assert len(checks) == 3
-    (tmp_path / shlex.split(checks[2])[-1]).write_text(json.dumps(record))
-    outcomes = []
-    for check in checks:
-        script = check.replace('"$env/bin/python"', shlex.quote(sys.executable), 1)
-        done = subprocess.run(
-            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
-            cwd=tmp_path,
-            env={"PATH": os.environ["PATH"], "PYTHONPATH": str(tmp_path / "site")},
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        assert done.returncode == 0 or "AssertionError" in done.stderr, done.stderr
-        outcomes.append(done.returncode == 0)
-    assert tuple(outcomes) == passes
 
 
 # --- actions are pinned and no job keeps the checkout token ---------------------------------

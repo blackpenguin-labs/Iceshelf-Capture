@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-  # #92: manual runs start the conditional isolation-container job below.
+  # Manual runs repeat every job, for example on main.
   workflow_dispatch:
 
 permissions:
@@ -16,7 +16,7 @@ jobs:
     # still checks it, and a job skipped by its `if` reports success to required checks.
     # Anything else, an unknown base (first push, force push), or a failed diff runs core;
     # --no-renames lists both sides of a move, so moving code into docs/ still runs core.
-    runs-on: [self-hosted, linux, x64, capture-ci]
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
@@ -41,16 +41,15 @@ jobs:
     # Early signal, not a gate: lint, workflow syntax, and a short list of contract tests that
     # need no sandbox, no OCR data, and no model. It is not a required check. core keeps the
     # strict suite, OCR, and the wheel smokes, and stays the evidence for a merge.
-    # It does not wait for scope and does not queue behind core: core is serialized in
-    # capture-ci-core and has waited up to 43 minutes for a runner (run 42869728986). It also
-    # runs on a docs-only change, where core is skipped, because the contract tests read
-    # docs/consumer-contract.md.
+    # It does not wait for scope and installs nothing beyond uv, so it reports while core
+    # provisions its runner and runs the strict suite. It also runs on a docs-only change,
+    # where core is skipped, because the contract tests read docs/consumer-contract.md.
     # A newer push to the same pull request cancels the older run of this job only. Push runs
     # get a group of their own and are never cancelled.
-    runs-on: [self-hosted, linux, x64, capture-ci]
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
-      group: capture-ci-fast-${{ github.event.pull_request.number || github.run_id }}
+      group: ci-fast-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -70,6 +69,7 @@ jobs:
         run: >-
           uv run --no-sync pytest
           tests/test_ci_workflow.py
+          tests/test_ci_pinned_leg.py
           tests/test_consumer_contract.py
           tests/test_error_catalogue.py
           tests/test_worker_protocol.py::test_strict_request
@@ -79,30 +79,12 @@ jobs:
     # Run core unless scope succeeded and found a docs-only change: a failed scope job must
     # not turn into a skipped, and therefore green, core check.
     if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
-    # Self-hosted runner container (Ubuntu 24.04
-    # with bubblewrap, libseccomp, and Tesseract deu/eng/osd preinstalled; container options
-    # that let bubblewrap build the strict sandbox). See docs/decisions/0002.
-    runs-on: [self-hosted, linux, x64, capture-ci]
-    # One core job at a time across the repository (#83): two strict suites on the shared
-    # capture-ci host overran the timeout. Later runs wait in FIFO order; queue: max keeps a
-    # pending run from being cancelled by a newer one, which would leave a required check red.
-    # Waiting does not count toward the timeout.
-    concurrency:
-      group: capture-ci-core
-      cancel-in-progress: false
-      queue: max
-    # #98/#117, measured 2026-10-31 on the real runners: a job takes about 6 minutes on the
-    # 4-CPU runner (4 workers) and 19:53 on the 2-CPU runner
-    # (2 workers, run 41194482863). The shared hosts have been up to 1.6x slower under load.
-    # #176, PR #180: the suite grew to 3656 tests, about 25 minutes on the 2-CPU runner, and
-    # the first run hit a limit of 35 minutes at 98 % without a failing test. Under the same
-    # load factor that path is about 40 minutes plus 2 for the steps after pytest; 45 covers it.
-    # PR #193, 2026-11-10: 3905 tests. Run 42808720281 needed 36:20 for pytest with 3770 tests
-    # (job 37:33). By the same rule the job is at 45 minutes now, so the limit moves to 55.
-    # #19, 2026-11-10: the push run on main (42869039911, 3947 tests) needed 46:54 for the job
-    # on the loaded 2-CPU runner. The support matrix tests add 215 tests and about 10 % of the
-    # suite's measured time, which puts that path at about 52 minutes; the limit moves to 65.
-    timeout-minutes: 65
+    # A GitHub-hosted Ubuntu 24.04 VM of its own (ADR 0002, amendment 2026-12-07). The job
+    # installs bubblewrap, libseccomp, and Tesseract deu/eng/osd itself. Each job gets a fresh
+    # VM, so no core job waits for another one and no queue is needed.
+    runs-on: ubuntu-24.04
+    # Provisional until the first hosted run is measured.
+    timeout-minutes: 90
     env:
       # ADR 0002: the suite runs through strict workers; strict tests fail rather than skip.
       # Missing Tesseract data fails the marked OCR tests under CI=true (#110).
@@ -111,11 +93,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Provision isolation prerequisites and Tesseract on this runner
+        # ADR 0002: bubblewrap, libseccomp, Tesseract deu/eng/osd, and an AppArmor profile that
+        # grants user namespaces to /usr/bin/bwrap only. Ubuntu 24.04 keeps
+        # kernel.apparmor_restrict_unprivileged_userns=1 for every other program.
+        run: scripts/ci-install-isolation.sh
       - name: Probe isolation prerequisites on this runner
-        # ADR 0002: the capture-ci label names a pool, and the separate isolation-preflight
-        # job can land on another runner instance of it. The strict suite therefore probes
-        # the instance it runs on, before anything is installed. A failed probe fails the
-        # job here; no later step has an `if`, so none of them starts.
+        # ADR 0002: every job runs on a VM of its own, so the separate isolation-preflight job
+        # says nothing about this one. The strict suite therefore probes its own runner right
+        # after provisioning, before uv, Python, or any dependency is installed. A failed probe
+        # fails the job here; no later step has an `if`, so none of them starts.
         run: scripts/isolation-preflight.sh
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
@@ -136,12 +123,11 @@ jobs:
       - run: uv run --no-sync ruff format --check .
       - name: Tests (strict, parallel)
         shell: bash
-        # #98: one xdist worker per CPU of the container's cgroup quota (nproc reports the
-        # host's cores), at most 4: each worker starts bubblewrap sandboxes and may decode
-        # under a 512 MiB address-space limit. Plain local `pytest` stays sequential.
+        # #98: one xdist worker per CPU of the runner VM, at most 4: each worker starts
+        # bubblewrap sandboxes and may decode under a 512 MiB address-space limit. Plain local
+        # `pytest` stays sequential.
         run: |
-          read -r quota period < /sys/fs/cgroup/cpu.max || quota=max
-          if [ "$quota" = max ]; then workers=$(nproc); else workers=$(( (quota + period - 1) / period )); fi
+          workers=$(nproc)
           workers=$(( workers < 1 ? 1 : workers > 4 ? 4 : workers ))
           echo "xdist workers: $workers"
           uv run --no-sync pytest -n "$workers"
@@ -240,32 +226,31 @@ jobs:
             errors-5.14.0 | tee errors-5.14.0.json
 
   isolation-preflight:
-    # ADR 0002: verify strict-isolation prerequisites of the capture-ci pool as a check of its
-    # own. It runs on every change, also when core is skipped for a docs-only one. The label
-    # selects a pool, not a machine: this job and core can run on different runner instances,
-    # so core runs the same script itself before it installs anything.
-    runs-on: [self-hosted, linux, x64, capture-ci]
-    timeout-minutes: 5
+    # ADR 0002: provision and verify the strict-isolation prerequisites of a GitHub-hosted
+    # Ubuntu 24.04 runner as a check of its own. It runs on every change, also when core is
+    # skipped for a docs-only one. This job and core run on different VMs, so core provisions
+    # and probes its own runner with the same two scripts before it installs anything else.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Provision isolation prerequisites and Tesseract
+        run: scripts/ci-install-isolation.sh
       - name: Probe isolation prerequisites
         run: scripts/isolation-preflight.sh
 
   isolation-container:
     # Strict isolation inside a container shaped like a deployment (Docker on Ubuntu with
     # AppArmor), running the real worker. Defaults must fail closed; documented options pass.
-    # Stays on a GitHub-hosted runner: it needs a Docker daemon and sudo apparmor_parser.
+    # It needs a Docker daemon and sudo apparmor_parser, which the hosted runner VM has.
     # The base selects the bubblewrap version: 0.9 (Ubuntu 24.04) and 0.12 (Debian 13, #70).
-    # #92: conditional since 2026-10-31 (owner decision). Hosted runners have not started since
-    # 2026-10-25 (account billing), which left every run red. The job runs only on
-    # workflow_dispatch or when the repository variable ISOLATION_CONTAINER is 'true'; a job
-    # skipped by its `if` reports success. The required checks on main are scope, core,
-    # isolation-preflight, and docs on every PR; core is skipped for docs-only changes.
-    if: ${{ vars.ISOLATION_CONTAINER == 'true' || github.event_name == 'workflow_dispatch' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # #92 made the job conditional while hosted runners did not start for the archive (account
+    # billing). With every job on hosted runners (ADR 0002, amendment 2026-12-07) it runs on
+    # every push and pull request again.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:

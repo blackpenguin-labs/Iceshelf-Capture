@@ -1,0 +1,125 @@
+# AppArmor profile for containers that run iceshelf_capture strict-isolation workers.
+# Derived from Docker's docker-default template (moby/profiles, Apache-2.0). Changes: allow
+# userns and pivot_root; allow only the mounts bubblewrap performs (recorded in complain mode):
+# its tmpfs base on /tmp, rbinds from /oldroot into /newroot, proc on /newroot/proc, tmpfs on
+# /newroot/dev, read-only remounts, /oldroot rprivate, and / as a slave; never bind /proc or
+# /sys; allow writing user/max_user_namespaces (bubblewrap --disable-userns). The worker inside the sandbox additionally denies mount
+# and namespace syscalls with seccomp. Reads of the paths Docker masks by default are denied,
+# because systempaths=unconfined lifts Docker's masking (#64). Load on the host:
+#   sudo apparmor_parser -r apparmor-iceshelf-capture-worker
+abi <abi/4.0>,
+include <tunables/global>
+
+profile iceshelf-capture-worker flags=(attach_disconnected,mediate_deleted) {
+  include <abstractions/base>
+
+  network,
+  # Only what bubblewrap uses inside its own user namespace (#64; enforce-tested with bubblewrap
+  # 0.9.0, 0.11.1, and 0.12.0, 2026-10-27): sys_admin for the sandbox mounts and pivot_root,
+  # net_admin for the loopback, sys_resource for user/max_user_namespaces (--disable-userns),
+  # setpcap for dropping the bounding set (bubblewrap ignores EPERM there, so a denial would
+  # pass silently), and sys_ptrace, which bubblewrap requests. The containers themselves run
+  # without effective capabilities.
+  capability setpcap sys_admin sys_ptrace net_admin sys_resource,
+  file,
+  umount,
+  # Only bubblewrap's two pivots (#64): into its setup root with the old root at /oldroot, and
+  # into the sandbox (defense in depth; the masked-path denies below match any prefix).
+  pivot_root oldroot=/tmp/oldroot/ /tmp/,
+  pivot_root oldroot=/newroot/ /newroot/,
+  userns,
+
+  # bubblewrap sandbox construction only.
+  # Observed with bubblewrap 0.9 under complain mode on Ubuntu 24.04 (CI, 2026-10-21).
+  mount options in (rw, slave, rslave, silent) -> /,
+  mount fstype=tmpfs options in (rw, nosuid, nodev) -> /tmp/,
+  mount options in (rw, rbind) /tmp/newroot/ -> /tmp/newroot/,
+  mount options in (rw, silent, rprivate) -> /oldroot/,
+  mount fstype=tmpfs options in (rw, nosuid, nodev) -> /newroot/dev/,
+  mount fstype=proc options in (rw, nosuid, nodev, noexec) -> /newroot/proc/,
+  mount fstype=devpts -> /newroot/dev/pts/,
+  mount options in (rw, rbind) /oldroot/** -> /newroot/**,
+  # bubblewrap >= 0.12 binds the outer /proc onto /proc of its private setup root (the tmpfs
+  # above) to resolve O_PATH fds. The setup root is detached at the second pivot_root, so this
+  # bind never reaches the sandbox (#70; observed under complain mode on Ubuntu 26.04 with
+  # bubblewrap 0.12.0, 2026-10-27; 0.9.0 and 0.11.1 do not perform it).
+  mount options=(rw, rbind) /oldroot/proc/ -> /proc/,
+  remount options in (ro, nosuid, nodev, noexec, bind, silent, relatime) /newroot/,
+  remount options in (ro, nosuid, nodev, noexec, bind, silent, relatime) /newroot/**,
+  deny mount /proc/ -> **,
+  deny mount /proc/** -> **,
+  deny mount /sys/ -> **,
+  deny mount /sys/** -> **,
+  # Mounts are denied unless allowed above; only the /newroot glob could admit the outer /proc,
+  # so that target is denied explicitly and the setup-root bind stays possible.
+  deny mount /oldroot/proc/ -> /newroot/,
+  deny mount /oldroot/proc/ -> /newroot/**,
+  deny mount /oldroot/proc/** -> **,
+  deny mount /oldroot/sys/ -> **,
+  deny mount /oldroot/sys/** -> **,
+  deny mount fstype=sysfs,
+  deny capability sys_module,
+  deny capability sys_rawio,
+  deny capability sys_boot,
+  deny capability mac_admin,
+  deny capability mac_override,
+
+  signal (receive) peer=unconfined,
+  signal (send,receive) peer=iceshelf-capture-worker,
+
+  deny @{PROC}/* w,
+  deny @{PROC}/{[^1-9],[^1-9][^0-9],[^1-9s][^0-9y][^0-9s],[^1-9][^0-9][^0-9][^0-9/]*}/** w,
+  # docker-default denies writes to /proc/sys except kernel/; additionally allow exactly
+  # user/max_user_namespaces, which bubblewrap --disable-userns sets inside its own user
+  # namespace (a per-namespace limit). AppArmor deny rules win, so the exception is spelled out
+  # character by character (generated), including every strict prefix as an exact path.
+  deny @{PROC}/sys/[^ku]** w,
+  deny @{PROC}/sys/u[^s]** w,
+  deny @{PROC}/sys/us[^e]** w,
+  deny @{PROC}/sys/use[^r]** w,
+  deny @{PROC}/sys/user[^/]** w,
+  deny @{PROC}/sys/user/[^m]** w,
+  deny @{PROC}/sys/user/m[^a]** w,
+  deny @{PROC}/sys/user/ma[^x]** w,
+  deny @{PROC}/sys/user/max[^_]** w,
+  deny @{PROC}/sys/user/max_[^u]** w,
+  deny @{PROC}/sys/user/max_u[^s]** w,
+  deny @{PROC}/sys/user/max_us[^e]** w,
+  deny @{PROC}/sys/user/max_use[^r]** w,
+  deny @{PROC}/sys/user/max_user[^_]** w,
+  deny @{PROC}/sys/user/max_user_[^n]** w,
+  deny @{PROC}/sys/user/max_user_n[^a]** w,
+  deny @{PROC}/sys/user/max_user_na[^m]** w,
+  deny @{PROC}/sys/user/max_user_nam[^e]** w,
+  deny @{PROC}/sys/user/max_user_name[^s]** w,
+  deny @{PROC}/sys/user/max_user_names[^p]** w,
+  deny @{PROC}/sys/user/max_user_namesp[^a]** w,
+  deny @{PROC}/sys/user/max_user_namespa[^c]** w,
+  deny @{PROC}/sys/user/max_user_namespac[^e]** w,
+  deny @{PROC}/sys/user/max_user_namespace[^s]** w,
+  deny @{PROC}/sys/{u,us,use,user,user/m,user/ma,user/max,user/max_,user/max_u,user/max_us,user/max_use,user/max_user,user/max_user_,user/max_user_n,user/max_user_na,user/max_user_nam,user/max_user_name,user/max_user_names,user/max_user_namesp,user/max_user_namespa,user/max_user_namespac,user/max_user_namespace} w,
+  deny @{PROC}/sys/user/max_user_namespaces?** w,
+  deny @{PROC}/sys/kernel/{?,??,[^s][^h][^m]**} w,
+  deny @{PROC}/sysrq-trigger rwklx,
+  deny @{PROC}/kcore rwklx,
+  # Docker's default masked paths (moby daemon/pkg/oci/defaults.go, Docker 29), lifted by
+  # systempaths=unconfined; neither bubblewrap nor the worker reads them (#64). Denied under any
+  # path prefix: repeated pivots or nested rbinds can place the outer /proc and /sys, or a
+  # fresh procfs, below another directory while a namespace is built.
+  deny /{,**/}proc/{kcore,interrupts,keys,latency_stats} rwklx,
+  deny /{,**/}proc/{sched_debug,timer_list,timer_stats,sysrq-trigger} rwklx,
+  deny /{,**/}proc/{acpi,asound,scsi}/{,**} rwklx,
+  deny /{,**/}sys/{firmware,devices/virtual/powercap,kernel/security}/{,**} rwklx,
+  deny /{,**/}sys/devices/system/cpu/cpu[0-9]*/thermal_throttle/{,**} rwklx,
+
+  deny /sys/[^f]*/** wklx,
+  deny /sys/f[^s]*/** wklx,
+  deny /sys/fs/[^c]*/** wklx,
+  deny /sys/fs/c[^g]*/** wklx,
+  deny /sys/fs/cg[^r]*/** wklx,
+  deny /sys/firmware/{,**} rwklx,
+  deny /sys/devices/virtual/powercap/{,**} rwklx,
+  deny /sys/kernel/security/** rwklx,
+
+  ptrace (trace,read,tracedby,readby) peer=iceshelf-capture-worker,
+}

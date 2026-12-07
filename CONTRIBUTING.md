@@ -1,0 +1,156 @@
+# Contributing and project maintenance
+
+Issues are welcome: bug reports, questions, and proposals through the issue forms. External
+pull requests are not accepted yet; the maintainers will say here when that changes. Security
+issues go through private vulnerability reporting, see [SECURITY.md](SECURITY.md).
+
+Product direction is in the [roadmap](docs/roadmap.md). Read AGENTS.md and the affected
+contracts before editing; these rules also apply to coding agents. The
+[documentation index](docs/README.md) lists the current documents and decisions.
+
+## Language
+
+English is the project language for code, active documentation, issues, templates, PRs, and
+new commits. Preserve machine-readable identifiers and technical meaning when translating.
+
+## Issues and priorities
+
+Four issue forms cover bugs, implementation tasks, evaluations, and decisions. Do not reference
+unverified labels or assignees.
+
+A ready task defines its problem/goal, boundaries, dependencies, testable acceptance, and the
+smallest useful validation. Split larger future integration work before implementation. Check
+for duplicates and related roadmap work first. Keep private documents, personal data,
+credentials, and raw prompts out of issues, PRs, and general logs.
+
+Priorities: P1 = necessary next core/integration work, P2 = planned extension or targeted
+decision, P3 = optional/later extension. These are relative planning priorities, not incident
+severity.
+
+Link hard dependencies with actual issue numbers. A closed unmerged PR is not a completed
+feature. Resolve conflicting summaries against code, issue/PR state, and evidence.
+
+## Pull requests and validation
+
+Use small branches from the relevant integrated baseline and preserve existing work.
+Use Closes #N only for complete deliveries; use Refs #N for partial progress and leave
+outstanding acceptance visible. Explain the trigger and resulting behavior, affected contracts,
+actual validation, limits, and next step. Update code and its documentation together.
+Keep every Python file at or below 500 lines; split by responsibility instead of growing a
+module or test file past that limit (CI step "Python file size limit").
+Do not add ruff `per-file-ignores` without a comment that names the rule's concrete false
+positive; remove an ignore once `ruff check --isolated --select <rule>` passes without it.
+
+For functional changes, use meaningful success/error/integrity cases. Check PDF content and
+page provenance independently; page counts alone are insufficient. Package/CLI changes require
+the clean wheel/entry-point smoke check outside the source tree. Prose/template-only changes
+need focused content/link/syntax checks rather than artificial runtime tests.
+Report PASS/FAIL/NOT_RUN honestly with evidence or a reason.
+
+CI reports five jobs on a pull request. `scope`, `core`, `isolation-preflight`, and `docs` are
+the required checks. `fast` is an early signal and not required: ruff,
+`scripts/check-workflows.sh`, and a short list of contract tests that start no worker and need
+no OCR data or model. It does not wait in the `core` queue and also runs on a docs-only
+change, where `core` is skipped. A green `fast` is not merge evidence; `core` carries the
+strict suite, OCR, and the wheel smokes. Making `fast` required is a
+separate decision on the branch rule. `core` is skipped only when every changed path is under
+`docs/`; the entry points in the repository root (README.md, AGENTS.md,
+CLAUDE.md, CONTRIBUTING.md) are not, so a change to them runs `core`. After a workflow change, run
+`scripts/check-workflows.sh` (pinned, checksum-verified actionlint, cached under
+`~/.cache/iceshelf-capture/`; set `ACTIONLINT` to use another binary) and
+`uv run --no-sync pytest tests/test_ci_workflow.py`, which runs the scope rule against
+synthetic changes of every path class.
+
+Tests use synthetic PDFs and default to `limits-only` workers locally; CI runs them with
+`ICESHELF_CAPTURE_TEST_ISOLATION=strict`. Hosts without bubblewrap or user namespaces skip the sandbox
+tests locally, while CI fails instead; `scripts/isolation-preflight.sh` checks the
+prerequisites. The OCR, orientation, deskew, and text-layer tests additionally need Tesseract
+with `deu`, `eng`, and `osd` language data plus `pdf.ttf`, from the Ubuntu packages
+`tesseract-ocr`, `tesseract-ocr-deu`, `tesseract-ocr-eng`, and `tesseract-ocr-osd`; without
+them those files skip locally (the reason names the missing files) and fail on CI, and the
+preflight reports them. Real fault-injection process tests explicitly exercise `limits-only`.
+PDFium independently checks content, order, and rotation. CI also installs the wheel into
+fresh environments outside the source tree and runs the example smokes there.
+
+`uv run --no-sync pytest` runs the suite sequentially and needs no flags. For a faster full
+run, `pytest-xdist` is in the dev group: pass `-n <workers>` with no more workers than the
+CPUs you can spare, since every strict test starts bubblewrap sandboxes. CI derives the
+count from its container's CPU quota, at most 4. Tests must not depend on timing:
+wait for an event or poll with a generous deadline instead of sleeping or asserting short
+wall-clock bounds, use a controlled clock where the code reads one, and keep scratch files
+under `tmp_path`.
+
+Keep branch-only information distinguishable from integrated main. Record pending post-merge
+reconciliation, with its trigger, in the issue.
+
+## Documentation maintenance
+
+### Authoritative locations
+
+Each kind of information has one authority. Other places link to it instead of copying it;
+when they disagree, the authority wins and the copy is corrected.
+
+| Information | Authority |
+| --- | --- |
+| Current behavior and machine-readable contracts | Source, meaningful tests, and the maintained references: [CLI guide](docs/cli.md), [consumer contract](docs/consumer-contract.md), [architecture](docs/architecture.md), [PDF support matrix](docs/pdf-support.md), [runtime compatibility](docs/compatibility.md), and [recovery](docs/recovery.md) |
+| What the package is, the first run, and where each topic lives | [README](README.md), an overview that links to the references and repeats none of them |
+| Accepted architectural rationale | [ADRs](docs/decisions/), with status and supersession |
+| Task acceptance, progress, and priority | Live GitHub issues and PRs |
+| Product direction and delivery dependencies | [Roadmap](docs/roadmap.md) |
+
+Decisions go into ADRs and progress into issues. Entry points (README, AGENTS.md, CLAUDE.md)
+point to the live issues for the current work instead of naming a next issue. The README stays
+an overview: it holds no command reference, contract detail, limit, or delivery history.
+Material of that kind goes to its reference under `docs/` and gets at most one line and a link
+in the README. The [documentation index](docs/README.md) defines the document states (current,
+decision). A design from an open PR is described as proposed until it is merged.
+
+### Change triggers
+
+| Change | Update in the same PR |
+| --- | --- |
+| CLI, schema, or other contract | The [CLI guide](docs/cli.md) and its examples, the [consumer contract](docs/consumer-contract.md) when the supported surface or an error code changes, the architecture reference, and a compatibility/migration note for incompatible changes. The README only when the overview or the first run changes |
+| Architecture or boundary | The architecture section; a new or superseding ADR when the accepted rationale changes |
+| Contribution, review, or agent workflow | This file for the rule; AGENTS.md for agent operation and the change map (a new contract area gets a row); the PR template when its fields change |
+| New, moved, or completed document | The [documentation index](docs/README.md) |
+| Merge or issue closure | The roadmap, and any entry-point text that would now be stale |
+
+Small changes do not need an ADR, and issue state is not duplicated into Markdown or JSON.
+
+### Proportionate acceptance
+
+The PR template's documentation-impact field names the updated files or gives a short reason
+why documentation is not affected.
+
+| Change | Documentation | Checks |
+| --- | --- | --- |
+| Typo or wording | The file itself | Documentation check |
+| Documentation or policy | Affected documents and the index | Documentation check |
+| Functional | Per the change triggers | Functional checks above and the documentation check |
+
+Post-merge reconciliation (roadmap, stale entry-point text) is part of done. When it cannot
+happen in the PR, the issue names the action, its trigger, and its owner.
+
+### Documentation check
+
+`scripts/check-docs.sh` checks every tracked or new, non-ignored Markdown file offline with a
+pinned [lychee](https://github.com/lycheeverse/lychee): relative link targets, `#heading`
+fragments in Markdown targets (GitHub-style anchors, including `-1` suffixes for repeated
+headings, and HTML `id` anchors), and reference-style links. Links in code spans and fenced
+blocks are examples, not links. It also parses every tracked or new YAML/JSON file (syntax
+only, no schema). It fails with a nonzero exit and names the source file and the failing target.
+`scripts/check-docs.sh --self-test` proves that the fixtures under
+`scripts/docs-check-fixtures/` are accepted or rejected as expected; the main check skips them.
+
+Not checked: web and mail links (offline mode), and fragments on non-Markdown targets such as
+`file.py#L10`, where only the file must exist. Root-relative links (`/docs/...`) fail; use
+relative links. Closed issues and historical statements are legitimate and are not checked
+against live GitHub; review stale guidance during the change instead.
+
+The check needs bash, git, curl, tar, sha256sum, and uv. On first use it downloads lychee
+(checksum-verified, Linux x86_64/aarch64, cached under `~/.cache/iceshelf-capture/`) and
+PyYAML; set `LYCHEE` to use another lychee binary. It needs no PDF stack, model API, private
+data, or write token. The separate `Docs` workflow runs it on every pull request and on main.
+
+Green CI alone does not authorize merge, publication, or deployment. Review findings, acceptance,
+and the current task authorization still apply.

@@ -1,0 +1,6 @@
+{
+  "schema_version": "blank-policy/1",
+  "min_background": 200,
+  "max_ink_share": 0.0006,
+  "max_extent_px": 8
+}

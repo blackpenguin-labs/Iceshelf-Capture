@@ -1,0 +1,94 @@
+{
+  "schema_version": "recognition-profile/1",
+  "name": "testpack-form",
+  "revision": 1,
+  "dpi": 200.0,
+  "codes": null,
+  "zones": {
+    "page_size": [595.2756, 841.8898],
+    "anchors": [
+      {
+        "name": "corner-tl",
+        "kind": "mark",
+        "position": [42.5197, 42.5197],
+        "mark_size": 17.0079,
+        "search_radius": 48.0
+      },
+      {
+        "name": "corner-tr",
+        "kind": "mark",
+        "position": [552.7559, 42.5197],
+        "mark_size": 17.0079,
+        "search_radius": 48.0
+      },
+      {
+        "name": "corner-br",
+        "kind": "mark",
+        "position": [552.7559, 799.3701],
+        "mark_size": 17.0079,
+        "search_radius": 48.0
+      },
+      {
+        "name": "corner-bl",
+        "kind": "mark",
+        "position": [42.5197, 799.3701],
+        "mark_size": 17.0079,
+        "search_radius": 48.0
+      },
+      {
+        "name": "form-left",
+        "kind": "mark",
+        "position": [41.1024, 687.4016],
+        "mark_size": 14.1732,
+        "search_radius": 40.0
+      },
+      {
+        "name": "form-right",
+        "kind": "mark",
+        "position": [554.1732, 687.4016],
+        "mark_size": 14.1732,
+        "search_radius": 40.0
+      },
+      {
+        "name": "form-bottom",
+        "kind": "mark",
+        "position": [299.0551, 772.4409],
+        "mark_size": 14.1732,
+        "search_radius": 40.0
+      }
+    ],
+    "zones": [
+      {
+        "name": "invoice_number",
+        "box": [198.4252, 184.252, 524.4094, 209.7638],
+        "source": "text_layer"
+      },
+      {
+        "name": "invoice_date",
+        "box": [198.4252, 246.6142, 524.4094, 272.126],
+        "source": "text_layer"
+      },
+      {
+        "name": "customer_number",
+        "box": [198.4252, 308.9764, 524.4094, 334.4882],
+        "source": "text_layer"
+      },
+      {
+        "name": "amount",
+        "box": [198.4252, 371.3386, 524.4094, 396.8504],
+        "source": "text_layer"
+      },
+      {
+        "name": "iban",
+        "box": [198.4252, 433.7008, 524.4094, 459.2126],
+        "source": "text_layer"
+      },
+      {
+        "name": "reference",
+        "box": [198.4252, 496.063, 524.4094, 521.5748],
+        "source": "text_layer"
+      }
+    ],
+    "max_residual": 4.0
+  }
+}

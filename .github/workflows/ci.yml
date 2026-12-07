@@ -1,0 +1,359 @@
+name: Core and CLI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # #92: manual runs start the conditional isolation-container job below.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scope:
+    # #98: a change that only touches docs/** skips core. The Docs workflow
+    # still checks it, and a job skipped by its `if` reports success to required checks.
+    # Anything else, an unknown base (first push, force push), or a failed diff runs core;
+    # --no-renames lists both sides of a move, so moving code into docs/ still runs core.
+    runs-on: [self-hosted, linux, x64, capture-ci]
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        shell: bash
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          code=true
+          if [ -n "$BASE" ] && ! [[ "$BASE" =~ ^0+$ ]] \
+            && files=$(git diff --no-renames --name-only "$BASE" HEAD) && [ -n "$files" ]; then
+            if ! grep -qvE '^docs/' <<<"$files"; then code=false; fi
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
+  fast:
+    # Early signal, not a gate: lint, workflow syntax, and a short list of contract tests that
+    # need no sandbox, no OCR data, and no model. It is not a required check. core keeps the
+    # strict suite, OCR, and the wheel smokes, and stays the evidence for a merge.
+    # It does not wait for scope and does not queue behind core: core is serialized in
+    # capture-ci-core and has waited up to 43 minutes for a runner (run 42869728986). It also
+    # runs on a docs-only change, where core is skipped, because the contract tests read
+    # docs/consumer-contract.md.
+    # A newer push to the same pull request cancels the older run of this job only. Push runs
+    # get a group of their own and are never cancelled.
+    runs-on: [self-hosted, linux, x64, capture-ci]
+    timeout-minutes: 10
+    concurrency:
+      group: capture-ci-fast-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.12.23"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync ruff format --check .
+      - name: Workflow syntax (actionlint)
+        run: scripts/check-workflows.sh
+      - name: Contract tests (short list)
+        # Each entry is collected by name; an entry that no longer exists fails the step.
+        run: >-
+          uv run --no-sync pytest
+          tests/test_ci_workflow.py
+          tests/test_consumer_contract.py
+          tests/test_error_catalogue.py
+          tests/test_worker_protocol.py::test_strict_request
+
+  core:
+    needs: scope
+    # Run core unless scope succeeded and found a docs-only change: a failed scope job must
+    # not turn into a skipped, and therefore green, core check.
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
+    # Self-hosted runner container (Ubuntu 24.04
+    # with bubblewrap, libseccomp, and Tesseract deu/eng/osd preinstalled; container options
+    # that let bubblewrap build the strict sandbox). See docs/decisions/0002.
+    runs-on: [self-hosted, linux, x64, capture-ci]
+    # One core job at a time across the repository (#83): two strict suites on the shared
+    # capture-ci host overran the timeout. Later runs wait in FIFO order; queue: max keeps a
+    # pending run from being cancelled by a newer one, which would leave a required check red.
+    # Waiting does not count toward the timeout.
+    concurrency:
+      group: capture-ci-core
+      cancel-in-progress: false
+      queue: max
+    # #98/#117, measured 2026-10-31 on the real runners: a job takes about 6 minutes on the
+    # 4-CPU runner (4 workers) and 19:53 on the 2-CPU runner
+    # (2 workers, run 41194482863). The shared hosts have been up to 1.6x slower under load.
+    # #176, PR #180: the suite grew to 3656 tests, about 25 minutes on the 2-CPU runner, and
+    # the first run hit a limit of 35 minutes at 98 % without a failing test. Under the same
+    # load factor that path is about 40 minutes plus 2 for the steps after pytest; 45 covers it.
+    # PR #193, 2026-11-10: 3905 tests. Run 42808720281 needed 36:20 for pytest with 3770 tests
+    # (job 37:33). By the same rule the job is at 45 minutes now, so the limit moves to 55.
+    # #19, 2026-11-10: the push run on main (42869039911, 3947 tests) needed 46:54 for the job
+    # on the loaded 2-CPU runner. The support matrix tests add 215 tests and about 10 % of the
+    # suite's measured time, which puts that path at about 52 minutes; the limit moves to 65.
+    timeout-minutes: 65
+    env:
+      # ADR 0002: the suite runs through strict workers; strict tests fail rather than skip.
+      # Missing Tesseract data fails the marked OCR tests under CI=true (#110).
+      ICESHELF_CAPTURE_TEST_ISOLATION: strict
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Probe isolation prerequisites on this runner
+        # ADR 0002: the capture-ci label names a pool, and the separate isolation-preflight
+        # job can land on another runner instance of it. The strict suite therefore probes
+        # the instance it runs on, before anything is installed. A failed probe fails the
+        # job here; no later step has an `if`, so none of them starts.
+        run: scripts/isolation-preflight.sh
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.12.23"
+          enable-cache: true
+      - run: uv python install 3.12 3.14
+      - run: uv sync --locked
+      - name: Python file size limit
+        shell: bash
+        run: |
+          over=""
+          while IFS= read -r file; do
+            lines=$(wc -l < "$file")
+            if [ "$lines" -gt 500 ]; then over="$over$lines $file"$'\n'; fi
+          done < <(git ls-files '*.py')
+          if [ -n "$over" ]; then echo "Python files over 500 lines:"; printf '%s' "$over"; exit 1; fi
+      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync ruff format --check .
+      - name: Tests (strict, parallel)
+        shell: bash
+        # #98: one xdist worker per CPU of the container's cgroup quota (nproc reports the
+        # host's cores), at most 4: each worker starts bubblewrap sandboxes and may decode
+        # under a 512 MiB address-space limit. Plain local `pytest` stays sequential.
+        run: |
+          read -r quota period < /sys/fs/cgroup/cpu.max || quota=max
+          if [ "$quota" = max ]; then workers=$(nproc); else workers=$(( (quota + period - 1) / period )); fi
+          workers=$(( workers < 1 ? 1 : workers > 4 ? 4 : workers ))
+          echo "xdist workers: $workers"
+          uv run --no-sync pytest -n "$workers"
+      - run: uv run --no-sync python -m corpus.eval_ocr
+      - run: uv build
+      - name: Install wheel and run CLI outside source tree
+        shell: bash
+        run: |
+          uv venv "$RUNNER_TEMP/capture-wheel" --python 3.12
+          uv pip install --python "$RUNNER_TEMP/capture-wheel/bin/python" dist/*.whl
+          mkdir "$RUNNER_TEMP/capture-smoke"
+          cd "$RUNNER_TEMP/capture-smoke"
+          "$RUNNER_TEMP/capture-wheel/bin/iceshelf-capture" --version
+          "$RUNNER_TEMP/capture-wheel/bin/iceshelf-capture" --help
+          "$RUNNER_TEMP/capture-wheel/bin/python" "$GITHUB_WORKSPACE/examples/make_sample.py" sample.pdf
+          "$RUNNER_TEMP/capture-wheel/bin/iceshelf-capture" inspect sample.pdf --json
+          "$RUNNER_TEMP/capture-wheel/bin/iceshelf-capture" plan create sample.pdf --rotate 2:90 --output plan.json
+          "$RUNNER_TEMP/capture-wheel/bin/iceshelf-capture" apply plan.json --input sample.pdf --output-dir result
+          test -s result/COMPLETE
+          "$RUNNER_TEMP/capture-wheel/bin/iceshelf-capture" plan create sample.pdf --order 3,1 --exclude 2:blank \
+            --output plan2.json
+          "$RUNNER_TEMP/capture-wheel/bin/iceshelf-capture" apply plan2.json --input sample.pdf --output-dir result2
+          test -s result2/COMPLETE
+          grep -q '"isolation":"strict"' result2/manifest.json
+          cp sample.pdf other.pdf
+          printf '%s' '{"schema_version":"layout/1","outputs":[{"pages":["1:3","2:1"]},' \
+            '{"pages":["1:1","1:3+copy"]}],"exclusions":[{"page":"1:2","reason":"blank"},' \
+            '{"page":"2:2","reason":"blank"},{"page":"2:3","reason":"blank"}]}' > layout.json
+          "$RUNNER_TEMP/capture-wheel/bin/iceshelf-capture" plan compose --input sample.pdf --input other.pdf \
+            --layout layout.json --output plan3.json
+          "$RUNNER_TEMP/capture-wheel/bin/iceshelf-capture" apply plan3.json --input sample.pdf \
+            --input other.pdf --output-dir result3
+          test -s result3/COMPLETE && test -s result3/result-1.pdf && test -s result3/result-2.pdf
+          grep -q '"schema_version":"completion/2"' result3/COMPLETE
+          "$RUNNER_TEMP/capture-wheel/bin/python" -c "import iceshelf_capture.cli, sys; assert 'pikepdf' not in sys.modules"
+          # #67: the base wheel has no mail extra; the command explains how to get it.
+          "$RUNNER_TEMP/capture-wheel/bin/python" -c "import iceshelf_capture.cli, sys; assert 'aiosmtpd' not in sys.modules"
+          "$RUNNER_TEMP/capture-wheel/bin/iceshelf-capture" mail-receive --help > /dev/null
+          if "$RUNNER_TEMP/capture-wheel/bin/iceshelf-capture" mail-receive --staging . --state . \
+            --listen 127.0.0.1:0 --tls-cert c --tls-key k --allow-client 127.0.0.1 \
+            --recipient r@example.test --account-file a 2> mail.err; then exit 1; fi
+          grep -q 'iceshelf-capture\[mail\]' mail.err
+      - name: Fresh installations on the supported floor and current Python
+        shell: bash
+        # #185/#190: a fresh installation resolves the newest admitted dependencies, not
+        # uv.lock, and inventory and apply above do not rasterize. Ink, a page image, and OCR
+        # run in strict workers on the lowest supported Python and on the one Iceshelf
+        # runs. A pypdfium2 release outside the evidenced range must not be selected.
+        # #186: the reference consumer of docs/consumer-contract.md runs its whole job from
+        # the installed wheel, outside the source tree.
+        # #187: five failures a host must tell apart report their error/1 code through
+        # `iceshelf-capture --error-format json` of the installed wheel.
+        run: |
+          cd "$RUNNER_TEMP/capture-smoke"
+          for python in 3.12 3.14; do
+            env="$RUNNER_TEMP/capture-native-$python"
+            uv venv "$env" --python "$python"
+            uv pip install --python "$env/bin/python" "$GITHUB_WORKSPACE"/dist/*.whl
+            "$env/bin/python" "$GITHUB_WORKSPACE/examples/native_smoke.py" sample.pdf --ocr eng \
+              | tee "native-$python.json"
+            "$env/bin/python" -c "import sys; assert sys.version_info[:2] == tuple(map(int, '$python'.split('.')))"
+            "$env/bin/python" -c "from importlib.metadata import version; v = tuple(map(int, version('pypdfium2').split('.')[:2])); assert (5, 14) <= v < (5, 16), v"
+            mkdir "host-$python"
+            "$env/bin/python" "$GITHUB_WORKSPACE/examples/neutral_consumer.py" sample.pdf \
+              "host-$python" | tee "consumer-$python.json"
+            test -s "host-$python/job/run/COMPLETE"
+            mkdir "errors-$python"
+            "$env/bin/python" "$GITHUB_WORKSPACE/examples/error_report_smoke.py" sample.pdf \
+              "errors-$python" | tee "errors-$python.json"
+          done
+      - name: Fresh installation pinned to pypdfium2 5.14.0 (PDFium 156, pdfium-binaries)
+        shell: bash
+        # #206 moved uv.lock to pypdfium2 5.15.2 (PDFium 159, sourcebuild-toolchained), and the
+        # installations above resolve the newest admitted release, so neither runs 5.14.0, the
+        # lowest admitted release and the one Iceshelf keeps. Its PDFium binary has another
+        # origin, and the origin is part of the engine identity (#185). This leg pins it on
+        # Python 3.14, which Iceshelf runs, and fails unless exactly 5.14.0 with PDFium 156 from
+        # pdfium-binaries is installed and recorded by the ink engine (the default origin has no
+        # engine parameter). It then runs the same three examples in strict mode.
+        run: |
+          cd "$RUNNER_TEMP/capture-smoke"
+          env="$RUNNER_TEMP/capture-native-pypdfium2-5.14.0"
+          uv venv "$env" --python 3.14
+          uv pip install --python "$env/bin/python" "$GITHUB_WORKSPACE"/dist/*.whl pypdfium2==5.14.0
+          "$env/bin/python" -c "from importlib.metadata import version; v = version('pypdfium2'); assert v == '5.14.0', v"
+          "$env/bin/python" -c "from pypdfium2.version import PDFIUM_INFO as i; assert (i.api_tag[0], i.origin) == (156, 'pdfium-binaries'), (i.api_tag, i.origin)"
+          "$env/bin/python" "$GITHUB_WORKSPACE/examples/native_smoke.py" sample.pdf --ocr eng \
+            | tee native-5.14.0.json
+          "$env/bin/python" -c "import json, sys; r = json.load(open(sys.argv[1])); ink = r['engines']['ink']; assert r['packages']['pypdfium2'] == '5.14.0' and ink['version'].startswith('156.') and 'origin' not in ink['parameters'], r" native-5.14.0.json
+          mkdir host-5.14.0
+          "$env/bin/python" "$GITHUB_WORKSPACE/examples/neutral_consumer.py" sample.pdf \
+            host-5.14.0 | tee consumer-5.14.0.json
+          test -s host-5.14.0/job/run/COMPLETE
+          mkdir errors-5.14.0
+          "$env/bin/python" "$GITHUB_WORKSPACE/examples/error_report_smoke.py" sample.pdf \
+            errors-5.14.0 | tee errors-5.14.0.json
+
+  isolation-preflight:
+    # ADR 0002: verify strict-isolation prerequisites of the capture-ci pool as a check of its
+    # own. It runs on every change, also when core is skipped for a docs-only one. The label
+    # selects a pool, not a machine: this job and core can run on different runner instances,
+    # so core runs the same script itself before it installs anything.
+    runs-on: [self-hosted, linux, x64, capture-ci]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Probe isolation prerequisites
+        run: scripts/isolation-preflight.sh
+
+  isolation-container:
+    # Strict isolation inside a container shaped like a deployment (Docker on Ubuntu with
+    # AppArmor), running the real worker. Defaults must fail closed; documented options pass.
+    # Stays on a GitHub-hosted runner: it needs a Docker daemon and sudo apparmor_parser.
+    # The base selects the bubblewrap version: 0.9 (Ubuntu 24.04) and 0.12 (Debian 13, #70).
+    # #92: conditional since 2026-10-31 (owner decision). Hosted runners have not started since
+    # 2026-10-25 (account billing), which left every run red. The job runs only on
+    # workflow_dispatch or when the repository variable ISOLATION_CONTAINER is 'true'; a job
+    # skipped by its `if` reports success. The required checks on main are scope, core,
+    # isolation-preflight, and docs on every PR; core is skipped for docs-only changes.
+    if: ${{ vars.ISOLATION_CONTAINER == 'true' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - base: "ubuntu:24.04"
+            bwrap: "0.9."
+          - base: "debian:13"
+            bwrap: "0.12."
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.12.23"
+          enable-cache: true
+      - name: Build the wheel
+        run: uv build --wheel
+      - name: Build the container check image (probe + real strict worker)
+        run: |
+          docker build -t iceshelf-capture-preflight --build-arg BASE="${{ matrix.base }}" \
+            -f deploy/container/Dockerfile.preflight .
+      - name: The image carries the bubblewrap version this leg covers
+        run: |
+          version=$(docker run --rm --entrypoint bwrap iceshelf-capture-preflight --version)
+          echo "$version"
+          case "$version" in "bubblewrap ${{ matrix.bwrap }}"*) ;; *) exit 1 ;; esac
+      - name: Build the namespace-enabled seccomp profile
+        run: python3 deploy/container/make_seccomp_profile.py "$RUNNER_TEMP/seccomp-bwrap.json"
+      - name: Default container options fail closed
+        run: |
+          if docker run --rm iceshelf-capture-preflight; then
+            echo "Strict isolation unexpectedly available with default container options"; exit 1
+          fi
+      - name: Load the iceshelf-capture-worker AppArmor profile
+        run: sudo apparmor_parser -r deploy/container/apparmor-iceshelf-capture-worker
+      - name: Documented container options pass
+        run: |
+          docker run --rm \
+            --security-opt seccomp="$RUNNER_TEMP/seccomp-bwrap.json" \
+            --security-opt systempaths=unconfined \
+            --security-opt apparmor=iceshelf-capture-worker \
+            iceshelf-capture-preflight
+      - name: Outer process cannot make namespace calls bubblewrap does not use
+        run: |
+          docker run --rm -i \
+            --security-opt seccomp="$RUNNER_TEMP/seccomp-bwrap.json" \
+            --security-opt systempaths=unconfined \
+            --security-opt apparmor=iceshelf-capture-worker \
+            --entrypoint /opt/iceshelf-capture/bin/python iceshelf-capture-preflight -I - narrow \
+            < deploy/container/seccomp_probe.py
+      - name: Control - the same calls without seccomp get the kernel's answers
+        run: |
+          docker run --rm -i --security-opt seccomp=unconfined \
+            --security-opt systempaths=unconfined --security-opt apparmor=iceshelf-capture-worker \
+            --entrypoint /opt/iceshelf-capture/bin/python iceshelf-capture-preflight -I - kernel \
+            < deploy/container/seccomp_probe.py
+      - name: The profile denies Docker's masked paths and binds of the outer /proc and /sys
+        run: |
+          docker run --rm -i \
+            --security-opt seccomp="$RUNNER_TEMP/seccomp-bwrap.json" \
+            --security-opt systempaths=unconfined \
+            --security-opt apparmor=iceshelf-capture-worker \
+            --entrypoint /opt/iceshelf-capture/bin/python iceshelf-capture-preflight -I - confined \
+            < deploy/container/apparmor_probe.py
+      - name: Control - the same cases under a profile without restrictions
+        run: |
+          sudo apparmor_parser -r deploy/container/apparmor-iceshelf-capture-control
+          docker run --rm -i \
+            --security-opt seccomp="$RUNNER_TEMP/seccomp-bwrap.json" \
+            --security-opt systempaths=unconfined --security-opt apparmor=iceshelf-capture-control \
+            --entrypoint /opt/iceshelf-capture/bin/python iceshelf-capture-preflight -I - control \
+            < deploy/container/apparmor_probe.py
+      - name: Diagnose - raw sandbox error of the real worker command
+        if: failure()
+        run: |
+          docker run --rm --security-opt seccomp="$RUNNER_TEMP/seccomp-bwrap.json" \
+            --security-opt systempaths=unconfined --security-opt apparmor=iceshelf-capture-worker \
+            --entrypoint /opt/iceshelf-capture/bin/python iceshelf-capture-preflight -c '
+          import subprocess, sys
+          from iceshelf_capture import isolation_linux as i
+          cmd = i.sandbox_command([sys.executable, "-I", "-B", "-c", "print(1)"],
+                                  read_only_files={}, writable_files={})
+          print(" ".join(cmd))
+          r = subprocess.run(cmd, capture_output=True, text=True)
+          print("rc", r.returncode, "stdout", r.stdout.strip(), "stderr", r.stderr.strip())
+          '
+          sudo dmesg | grep -iE 'apparmor|audit' | tail -15
+      - name: Show AppArmor denials on failure
+        if: failure()
+        run: sudo dmesg | grep -i 'apparmor="DENIED"' | tail -30 || true

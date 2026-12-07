@@ -1,0 +1,32 @@
+"""Per-thread signal state of a child process, for the stop-signal tests (#210, #216)."""
+
+import ctypes
+import errno
+import os
+import signal
+from pathlib import Path
+
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)
+STOP_BITS = sum(1 << (signum - 1) for signum in STOP_SIGNALS)
+LIBC = ctypes.CDLL(None, use_errno=True)
+
+
+def thread_status(pid):
+    """The /proc status fields of each thread of ``pid``; threads that ended are left out."""
+    found = {}
+    for name in os.listdir(f"/proc/{pid}/task"):
+        try:
+            text = Path(f"/proc/{pid}/task/{name}/status").read_text()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        found[int(name)] = dict(line.split(":\t", 1) for line in text.splitlines() if ":\t" in line)
+    return found
+
+
+def tgkill(pid, tid, signum):
+    """Send ``signum`` to one thread (glibc's wrapper, no syscall number); False if it ended."""
+    if LIBC.tgkill(pid, tid, signum) == 0:
+        return True
+    if ctypes.get_errno() == errno.ESRCH:
+        return False
+    raise OSError(ctypes.get_errno(), "tgkill failed")

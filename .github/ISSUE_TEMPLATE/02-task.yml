@@ -1,0 +1,58 @@
+name: Plan a task
+description: Small work package with goal, boundaries, dependencies, and verifiable acceptance.
+title: "[Task] "
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Problem and target behavior
+      description: Which concrete flow should work after the change?
+    validations:
+      required: true
+  - type: dropdown
+    id: phase
+    attributes:
+      label: Roadmap stage
+      options:
+        - S0 – Contracts and corpus
+        - S1b – Page organization and resume
+        - S1c – Recognition, OCR, and geometry
+        - S2 – Integration and ingress
+        - S3 – Local models
+        - S4 – Jev, cloud, and SDK
+        - S5 – MCP and scanner
+        - S6 – Pilot and operations
+        - Project maintenance or not yet assigned
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and explicit boundaries
+      description: Name the affected CLI/data contracts and exclusions. No frontend.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Verifiable acceptance criteria
+      placeholder: |
+        - [ ] Concrete success case ...
+        - [ ] Relevant failure/integrity case ...
+        - [ ] Required documentation is up to date.
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies and open decisions
+      description: "Issue/PR links, hard blockers, and assumptions; explicitly 'none' is possible."
+    validations:
+      required: true
+  - type: textarea
+    id: validation
+    attributes:
+      label: Smallest meaningful evidence
+      description: Domain tests/fixtures or document check. Documentation-only changes need no package or load test.
+    validations:
+      required: true

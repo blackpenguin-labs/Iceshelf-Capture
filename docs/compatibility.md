@@ -1,0 +1,112 @@
+# Runtime compatibility
+
+Status: current, introduced with 0.1.0a20.
+This page states which runtime and native dependency combinations a consumer can rely on, and
+the evidence behind each. A combination is supported when that evidence exists. A resolver that
+accepts a combination is not evidence: `iceshelf-capture inspect` passed on installations whose ink
+measurement failed (#185), because an inventory does not rasterize.
+
+## Supported window
+
+| Dimension | Supported | Evidence |
+| --- | --- | --- |
+| Python | 3.12, 3.13, 3.14 | 3.12 is the floor and runs the full strict suite in CI on every change. 3.14 is what Iceshelf runs (`requires-python >=3.14` there); CI checks a fresh installation on it, and the full strict suite is measured below. 3.13 is measured below only |
+| Platform | Linux x86-64 | CI runner (Ubuntu 24.04) and the measured hosts below |
+| Isolation | `strict` for production; `limits-only` only for trusted local input | [ADR 0002](decisions/0002-native-work-isolation.md); the whole suite runs through strict workers in CI |
+| Strict prerequisites | bubblewrap, unprivileged user namespaces, libseccomp; in containers the options of [deployment isolation](deployment-isolation.md) | `scripts/isolation-preflight.sh` in CI; bubblewrap 0.9.0 (Ubuntu 24.04) and 0.12.0 (Debian 13) on an AppArmor host, 2026-10-31; 0.13.1 on the measured workstation |
+| pypdfium2 | `>=5.14,<5.16`: 5.14.0, 5.15.0, 5.15.2 | 5.15.2 is locked and runs the full strict suite in CI. 5.14.0, the lowest admitted release and the one Iceshelf uses, runs in CI in a fresh installation pinned to it on Python 3.14; CI's other fresh installations select the newest admitted release. All three are measured below. 5.15.1 is yanked upstream |
+| PDFium binary | `pdfium-binaries` (pypdfium2 5.14.0 wheel), `sourcebuild-toolchained` (5.15 wheels) | In CI the strict suite runs the `sourcebuild-toolchained` build of the locked 5.15.2 (PDFium 159), and the pinned 5.14.0 installation runs the `pdfium-binaries` build (PDFium 156) and fails unless the ink engine records that build. Both are measured below. The binary's origin and feature flags are part of the recorded engine identity ([architecture](architecture.md#blank-pages-in-proposals-145)) |
+| pikepdf, pillow, pydantic, typer, zxing-cpp | The ranges in `pyproject.toml` | `uv.lock` in CI; the newest admitted releases in CI's fresh installations (inspect, ink, page image, OCR, plan, apply, receipt) |
+| Tesseract (OCR only) | 5.x with the language data of the profile and `osd` for orientation | The CI runner image's package; 5.5.4 on the measured workstation |
+| Extras | `mail` for `iceshelf-capture mail-receive` | Its tests run in the default suite |
+
+Since 0.1.0a21 a recognition store (`iceshelf-capture recognize --store`) is bound to the PDFium build that
+produced its entries (#195). Both admitted builds can share one store; a result of one is not
+reused under the other, and a store written by 0.1.0a20 or earlier is neither reused nor
+deleted. A program before 0.1.0a21 should get a new, empty store path after a rollback.
+
+### Python installation for strict workers
+
+Install the wheel and its dependencies into one virtual environment. An editable checkout with
+`uv sync --locked` also works. Before a strict worker receives document data, the caller and
+the isolated interpreter compare where Python finds Capture, Pydantic, pikepdf, Pillow, the
+PDFium packages, zxing-cpp and their worker bootstrap dependencies. Both must find the same
+installed module files and package directories. The check looks up module locations without
+importing PDF or imaging code.
+
+An extra site directory added by a `.pth` file, as in a `uv run --with` overlay, can make a
+required package invisible to the worker or cause it to select a system copy. In either case
+strict processing stops with `ISOLATION_UNAVAILABLE` and context
+`{"worker":"unsupported_installation"}`. Install the wheel in a fresh virtual environment and
+restart the caller. An operator upgrading packages in place must also restart the calling
+process. Successful checks are cached for the module locations the caller sees.
+
+The Python check applies to worker packages. The optional mail receiver, measurement tools,
+Tesseract and its language data have their own prerequisites. The shell isolation preflight
+can run before Capture is installed and checks the host's isolation facilities.
+
+## Not supported
+
+- Python below 3.12. Python above 3.14 is unverified: `requires-python` has no upper bound,
+  because a cap would break the universal lock of a consumer that itself has none. A newer
+  Python becomes supported when it is added to the table above with evidence.
+- pypdfium2 below 5.14 or from 5.16 on. The package metadata excludes them until a full strict
+  suite run is recorded here.
+- 0.1.0a19 and earlier together with the pypdfium2 5.15 wheels: ink measurement and text-layer
+  zones fail with `WORKER_CRASH` (#185). Those versions need pypdfium2 5.14.
+- A PDFium binary of another origin (system library, own source build) or with the V8/XFA flags.
+  Since 0.1.0a20 such a build is reported correctly in the engine parameters, but it has not
+  been measured.
+- Strict isolation on macOS or Windows; it is not implemented. Containers need the documented
+  seccomp and AppArmor settings, and the conditional `isolation-container` CI job is skipped
+  unless it is requested, so a skipped job is not a pass for a new image.
+
+## How the evidence is produced
+
+1. **CI, every functional change.** The `core` job runs the full suite through strict workers on
+   Python 3.12 with `uv.lock`.
+2. **CI, fresh installations.** The same job installs the built wheel with normal dependency
+   resolution on Python 3.12 and 3.14, outside the source tree, and runs
+   [examples/native_smoke.py](../examples/native_smoke.py) (inspect, ink, page image, OCR),
+   [examples/neutral_consumer.py](../examples/neutral_consumer.py) (plan, apply, status, receipt,
+   publication), and [examples/error_report_smoke.py](../examples/error_report_smoke.py) (the
+   `error/1` codes of five failures through the CLI) in strict mode. It fails if the resolved
+   pypdfium2 is outside the range above.
+   A third installation on Python 3.14 pins pypdfium2 5.14.0. Normal resolution selects the
+   newest admitted release, so without the pin the lowest one would run nowhere in CI once the
+   lock moved past it (#206). It fails unless exactly 5.14.0 is installed and the ink engine
+   records PDFium 156 from `pdfium-binaries`, and runs the same three examples.
+   The full suite does not run on 3.14 in CI: it takes up to 25 minutes on the shared runner.
+3. **Measured combinations.** A full strict suite run in a disposable environment, recorded in
+   the table below with its revision. Repeat it for the affected rows when a dependency range,
+   the Python window, or the isolation code changes.
+4. **Containers.** The conditional `isolation-container` job, or its steps by hand on an
+   AppArmor host, when the image, bubblewrap, or the security profile changes.
+
+Widening a range or the Python window needs a recorded run for the new combination first.
+A Dependabot update of `uv.lock` inside the declared ranges is covered by step 1.
+
+## Measured combinations
+
+Full strict suite (`ICESHELF_CAPTURE_TEST_ISOLATION=strict`, four workers) at `0ed5ad3`, 2026-11-10, on a
+CachyOS workstation (kernel 7.3, bubblewrap 0.13.1, Tesseract 5.5.4), with pikepdf 10.17.0
+(qpdf 12.4.2), pillow 13.0.0, and pydantic 2.14.1 from the `uv.lock` of that revision. This is a
+dated record: the lock has moved since (pypdfium2 5.15.2 and pikepdf 10.18.2 since #206,
+2026-12-01), and CI runs the current lock (step 1). The three skips are the two optional ONNX
+modules and one inapplicable scale case.
+
+| Python | pypdfium2 | PDFium | Result |
+| --- | --- | --- | --- |
+| 3.12.13 | 5.15.2 | 159.0.8149.0, sourcebuild-toolchained | PASS: 3736 passed, 3 skipped |
+| 3.14.9 | 5.14.0 | 156.0.8076.0, pdfium-binaries | PASS: 3736 passed, 3 skipped |
+| 3.12.13 | 5.15.0 | 159.0.8146.0, sourcebuild-toolchained | PASS: 3736 passed, 3 skipped |
+| 3.13.13 | 5.14.0 | 156.0.8076.0, pdfium-binaries | PASS: 3736 passed, 3 skipped |
+| 3.14.9 | 5.15.2 | 159.0.8149.0, sourcebuild-toolchained | PASS: 3736 passed, 3 skipped |
+
+On that date Python 3.12 with pypdfium2 5.14.0 was the CI combination. Since #206 the strict
+suite runs Python 3.12 with the locked 5.15.2, and 5.14.0 runs in the pinned fresh installation
+on Python 3.14 (step 2). A fresh installation on 2026-11-10 resolved pikepdf 10.18.0, pydantic
+2.14.3, and pypdfium2 5.15.2; the fresh-installation checks passed with them on Python 3.12.13
+and 3.14.9. Iceshelf's vendored 0.1.0a17 wheel passed `native_smoke.py` and the reference
+consumer as of `6ed79f6` on Python 3.14.9 with pypdfium2 5.14.0; the reference consumer and
+`error_report_smoke.py` need 0.1.0a20 since they use the error codes of #187.

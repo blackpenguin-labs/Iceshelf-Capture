@@ -1,0 +1,22 @@
+# Strict-isolation check in a container shaped like a deployment (ADR 0002).
+# Build from the repository root after `uv build`:
+#   docker build -f deploy/container/Dockerfile.preflight .
+# The container runs the prerequisite probe and then the real strict worker via `iceshelf-capture`.
+# BASE selects the distribution and with it the bubblewrap version (Ubuntu 24.04: 0.9,
+# Debian 13: 0.12), for example `--build-arg BASE=debian:13`.
+ARG BASE=ubuntu:24.04
+FROM ${BASE}
+RUN apt-get update -q \
+ && apt-get install -y -q --no-install-recommends bubblewrap libseccomp2 python3 python3-venv \
+    tesseract-ocr tesseract-ocr-deu tesseract-ocr-eng tesseract-ocr-osd \
+ && rm -rf /var/lib/apt/lists/*
+COPY dist/ /tmp/dist/
+RUN python3 -m venv /opt/iceshelf-capture && /opt/iceshelf-capture/bin/pip install --no-cache-dir /tmp/dist/*.whl \
+ && rm -rf /tmp/dist
+COPY scripts/isolation-preflight.sh /usr/local/bin/isolation-preflight.sh
+COPY examples/make_sample.py /opt/iceshelf-capture/make_sample.py
+COPY deploy/container/strict-smoke.sh /usr/local/bin/strict-smoke.sh
+RUN useradd --create-home app
+USER app
+WORKDIR /home/app
+CMD ["/usr/local/bin/strict-smoke.sh"]

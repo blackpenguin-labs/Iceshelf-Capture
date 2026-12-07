@@ -1,0 +1,8 @@
+{
+  "schema_version": "recognition-profile/1",
+  "name": "testpack-orientation",
+  "revision": 1,
+  "dpi": 300,
+  "ocr": {"languages": ["deu"], "pages": "scanned", "min_confidence": 0.6},
+  "geometry": {"orientation": true, "skew": true, "min_orientation_confidence": 10.0, "max_skew_degrees": 5.0}
+}

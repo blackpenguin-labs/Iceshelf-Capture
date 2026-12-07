@@ -1,0 +1,119 @@
+"""Child-only composition: link remapping, outline rebuild, and dangling tag cleanup."""
+
+import pikepdf
+
+from iceshelf_capture.errors import output_invalid
+from iceshelf_capture.models_features import FeatureRemoval
+from iceshelf_capture.native_features import _array, _dict, _TraversalLimit
+from iceshelf_capture.native_form_write import write_form
+from iceshelf_capture.native_link_rewrite import rewrite_named_destinations
+from iceshelf_capture.native_optional_content_write import write_optional_content
+from iceshelf_capture.native_outline import destination_resolver, outline_items
+from iceshelf_capture.native_outline_write import write_outline
+from iceshelf_capture.native_pdf_details import (
+    destinations,
+    link_targets,
+    page_index,
+    preserve_geometry,
+)
+from iceshelf_capture.outline_planning import plan_outline
+
+
+def compose_pages(derivative, pdfs, mappings, output_file, deskewed=frozenset()):
+    """mappings contains (input index, 1-based source page, absolute rotation).
+
+    deskewed holds the (input index, source page) pairs that are deskewed afterwards.
+    """
+    indices = [page_index(pdf) for pdf in pdfs]
+    # Only inputs that actually appear in this output need a resolver.
+    used = {i for i, _, _ in mappings}
+    resolvers = {i: destination_resolver(pdfs[i]) for i in sorted(used)}
+    targets = {}
+    for input_index, number, rotation in mappings:
+        source = pdfs[input_index].pages[number - 1]
+        derivative.pages.append(source)
+        page = derivative.pages[-1]
+        page.rotate(rotation, relative=False)
+        preserve_geometry(source, page)
+        targets.setdefault((input_index, number), page.obj)
+    removed = {}
+    untagged = set()
+    for output_number, (input_index, number, _) in enumerate(mappings, 1):
+        source = pdfs[input_index].pages[number - 1]
+        page = derivative.pages[output_number - 1]
+        if _untag(page.obj):
+            untagged.add(input_index)
+        originals = _array(source.obj.get("/Annots"))
+        annotations = _array(page.obj.get("/Annots"))
+        if len(originals) != len(annotations):
+            raise output_invalid("annotation_copy")
+        kept = []
+        for original, annotation in zip(originals, annotations, strict=True):
+            original, annotation = _dict(original), _dict(annotation)
+            if _untag(annotation):
+                untagged.add(input_index)
+            if original.get("/Subtype") == pikepdf.Name.Link:
+                source_targets = link_targets(
+                    original, indices[input_index], resolvers[input_index]
+                )
+                if any((input_index, n) not in targets for n in source_targets):
+                    removed.setdefault(input_index, set()).add(output_number)
+                    continue
+                try:
+                    rewrite_named_destinations(annotation, resolvers[input_index])
+                    copied = tuple(destinations(annotation))
+                except _TraversalLimit:
+                    raise output_invalid("annotation_copy") from None
+                if len(copied) != len(source_targets):
+                    raise output_invalid("annotation_copy")
+                for dest, n in zip(copied, source_targets, strict=True):
+                    dest[0] = targets[input_index, n]
+            kept.append(annotation)
+        if "/Annots" in page.obj:
+            page.obj["/Annots"] = pikepdf.Array(kept)
+    lost = _compose_outline(derivative, pdfs, resolvers, mappings)
+    write_optional_content(derivative, pdfs, [(i, n) for i, n, _ in mappings])
+    forms = write_form(
+        derivative, pdfs, [(i, n) for i, n, _ in mappings], output_file, resolvers, deskewed
+    )
+    tags = tuple(
+        FeatureRemoval(feature="structure_tree", input_index=i, output_file=output_file)
+        for i in sorted(untagged)
+    )
+    outline = tuple(
+        FeatureRemoval(feature="outline_items", input_index=i, output_file=output_file)
+        for i in sorted(lost)
+    )
+    return (
+        tags
+        + outline
+        + forms
+        + tuple(
+            FeatureRemoval(
+                feature="dead_links",
+                input_index=i,
+                output_file=output_file,
+                output_pages=tuple(sorted(pages)),
+            )
+            for i, pages in sorted(removed.items())
+        )
+    )
+
+
+def _compose_outline(derivative, pdfs, resolvers, mappings):
+    """Rebuild the planned outline after every page is appended; return inputs with losses."""
+    outlines = [
+        outline_items(pdf, resolvers[i]) if i in resolvers else () for i, pdf in enumerate(pdfs)
+    ]
+    plan = plan_outline(outlines, [(i, n) for i, n, _ in mappings])
+    write_outline(derivative, plan.entries)
+    return plan.lost
+
+
+def _untag(obj):
+    removed = False
+    for key in ("/StructParents", "/StructParent"):
+        if key in obj:
+            del obj[key]
+            removed = True
+    return removed

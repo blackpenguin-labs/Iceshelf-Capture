@@ -1,0 +1,32 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+.env
+.env.*
+!.env.example
+.DS_Store
+.idea/
+.vscode/
+
+# Private inputs, local processing state and generated derivatives.
+/data/
+/work/
+/results/
+/private/
+/corpus-private/
+*.pdf
+*.tif
+*.tiff
+*.png
+*.jpg
+*.jpeg
+
+# Only explicitly reviewed synthetic fixtures may be added here later.
+!tests/fixtures/synthetic/**

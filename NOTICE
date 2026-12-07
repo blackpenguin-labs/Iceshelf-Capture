@@ -1,0 +1,20 @@
+Iceshelf Capture (iceshelf-capture)
+Copyright 2026 Linus Stein
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party material in this repository:
+
+- deploy/container/apparmor-iceshelf-capture-worker is derived from the docker-default
+  AppArmor template of the moby/profiles project
+  (https://github.com/moby/profiles), licensed under the Apache License,
+  Version 2.0. The upstream project ships no NOTICE file.
+
+- deploy/container/make_seccomp_profile.py downloads the default seccomp profile
+  of moby/profiles (Apache License, Version 2.0) at build time and derives a
+  container profile from it. That profile is not part of this repository or of
+  its packages.
+
+The wheel contains only this project's own code. Its runtime dependencies are
+installed separately and keep their own licenses and notices; the reviewed list
+is in docs/native-licenses.md.

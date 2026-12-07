@@ -1,0 +1,62 @@
+name: Report a bug
+description: Reproducible bug in the CLI, core, or an approved adapter.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use a synthetic or approved, sanitized reproducer.
+        Do not attach original scans, personal data, credentials, or raw prompts.
+        Roadmap features that are not implemented yet belong in a task issue.
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+      description: Describe the concrete trigger and the difference.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Minimal reproducer
+      description: Commands, synthetic input generation, and steps up to the failure.
+      placeholder: |
+        1. Generate a synthetic PDF with ...
+        2. iceshelf-capture ...
+        3. Observed: ...
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Version and environment
+      description: Package version or commit, Python, OS, and affected engine/adapter version.
+    validations:
+      required: true
+  - type: dropdown
+    id: impact
+    attributes:
+      label: Observed impact
+      multiple: true
+      options:
+        - Original or existing output target modified
+        - Page content, order, or mapping wrong
+        - Incomplete result reported as finished
+        - Plan or policy accepted without authorization
+        - Crash, timeout, or resource problem
+        - CLI, JSON, or adapter contract violated
+        - Other impact or not yet clear
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Sanitized evidence and context
+      description: Exit code, short sanitized logs, manifest excerpt; issue/PR and regression if known.
+  - type: checkboxes
+    id: hygiene
+    attributes:
+      label: Check the reproducer
+      options:
+        - label: The details and attachments contain no private document content or secrets.
+          required: true

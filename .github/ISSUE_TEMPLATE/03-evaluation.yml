@@ -1,0 +1,49 @@
+name: Prepare an evaluation
+description: Technology, model, or SDK decision based on the same cases and measurable criteria.
+title: "[Eval] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        An evaluation is not an assignment to procure, approve cloud use, or install in production.
+        Check current versions and primary sources at test time. Do not put private data in the issue.
+  - type: textarea
+    id: hypothesis
+    attributes:
+      label: Decision question and expected benefit
+      description: Which documented baseline problem should the alternative solve?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Candidates and simpler baseline
+      description: Compare existing rules/OCR too; name SDK/model/prompt versions and primary sources.
+    validations:
+      required: true
+  - type: textarea
+    id: corpus
+    attributes:
+      label: Data, approval, and hardware
+      description: Same tasks, development/test split, permitted data destinations, real hardware, and resource limits.
+    validations:
+      required: true
+  - type: textarea
+    id: metrics
+    attributes:
+      label: Metrics and test procedure
+      description: Quality/error cost, completeness, evidence locations, review share, runtime including loading, and total cost.
+    validations:
+      required: true
+  - type: textarea
+    id: decision
+    attributes:
+      label: Acceptance or rejection criteria
+      description: Define before the test; account for uncertainty and the strongest counterargument.
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies and result storage
+      description: Issue/ADR reference and location for the sanitized report, revisions, and reproducible measurement.

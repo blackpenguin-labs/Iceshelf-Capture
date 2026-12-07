@@ -1,0 +1,10 @@
+# Control profile for deploy/container/apparmor_probe.py (#64): no file or mount restrictions,
+# but userns, so bubblewrap works on hosts that restrict unprivileged user namespaces for
+# unconfined processes (Ubuntu 24.04+). Test use only; never run a worker under it.
+#   sudo apparmor_parser -r apparmor-iceshelf-capture-control
+abi <abi/4.0>,
+include <tunables/global>
+
+profile iceshelf-capture-control flags=(unconfined) {
+  userns,
+}

@@ -1,0 +1,12 @@
+.git
+.codegraph
+.venv
+**/__pycache__
+.pytest_cache
+.ruff_cache
+data
+work
+results
+private
+corpus-private
+*.pdf

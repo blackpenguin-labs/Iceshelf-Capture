@@ -1,0 +1,335 @@
+{
+  "schema_version": "corpus-labels/1",
+  "cases": [
+    {
+      "case_id": "sample-three-pages",
+      "split": "dev",
+      "series": "sample-series",
+      "profile": "clean-digital",
+      "generator": "sample_three_pages",
+      "pages": [
+        {
+          "page_number": 1,
+          "text": "SYNTHETIC PAGE 1",
+          "rotation_clockwise": 0,
+          "disposition": "keep"
+        },
+        {
+          "page_number": 2,
+          "text": "SYNTHETIC PAGE 2",
+          "rotation_clockwise": 90,
+          "disposition": "keep"
+        },
+        {
+          "page_number": 3,
+          "text": "SYNTHETIC PAGE 3",
+          "rotation_clockwise": 0,
+          "disposition": "keep"
+        }
+      ],
+      "expected_output_order": [1, 2, 3],
+      "documents": [[1, 2, 3]],
+      "fields": [
+        {
+          "name": "page-2-marker",
+          "value": "SYNTHETIC PAGE 2",
+          "page_number": 2
+        }
+      ]
+    },
+    {
+      "case_id": "clean-letter-four-pages",
+      "split": "dev",
+      "series": "letter-series",
+      "profile": "clean-digital",
+      "generator": "clean_text_pages",
+      "pages": [
+        {
+          "page_number": 1,
+          "text": "S0B-LETTER PAGE 1",
+          "rotation_clockwise": 0,
+          "disposition": "keep"
+        },
+        {
+          "page_number": 2,
+          "text": "S0B-LETTER PAGE 2",
+          "rotation_clockwise": 0,
+          "disposition": "keep"
+        },
+        {
+          "page_number": 3,
+          "text": "S0B-LETTER PAGE 3",
+          "rotation_clockwise": 0,
+          "disposition": "keep"
+        },
+        {
+          "page_number": 4,
+          "text": "S0B-LETTER PAGE 4",
+          "rotation_clockwise": 0,
+          "disposition": "keep"
+        }
+      ],
+      "expected_output_order": [1, 2, 3, 4],
+      "documents": [[1, 2, 3, 4]],
+      "fields": [
+        {
+          "name": "sender-marker",
+          "value": "S0B-LETTER PAGE 1",
+          "page_number": 1
+        }
+      ]
+    },
+    {
+      "case_id": "mixed-rotation-report",
+      "split": "dev",
+      "series": "rotation-series",
+      "profile": "mixed-rotation",
+      "generator": "clean_text_pages",
+      "pages": [
+        {
+          "page_number": 1,
+          "text": "S0B-ROT PAGE 1",
+          "rotation_clockwise": 0,
+          "disposition": "keep"
+        },
+        {
+          "page_number": 2,
+          "text": "S0B-ROT PAGE 2",
+          "rotation_clockwise": 90,
+          "disposition": "keep"
+        },
+        {
+          "page_number": 3,
+          "text": "S0B-ROT PAGE 3",
+          "rotation_clockwise": 180,
+          "disposition": "keep"
+        },
+        {
+          "page_number": 4,
+          "text": "S0B-ROT PAGE 4",
+          "rotation_clockwise": 270,
+          "disposition": "keep"
+        },
+        {
+          "page_number": 5,
+          "text": "S0B-ROT PAGE 5",
+          "rotation_clockwise": 0,
+          "disposition": "keep"
+        }
+      ],
+      "expected_output_order": [1, 2, 3, 4, 5],
+      "documents": [[1, 2, 3, 4, 5]]
+    },
+    {
+      "case_id": "blank-page-excluded",
+      "split": "dev",
+      "series": "blank-series",
+      "profile": "blank-page",
+      "generator": "clean_text_pages",
+      "pages": [
+        {
+          "page_number": 1,
+          "text": "S0B-BLANK PAGE 1",
+          "rotation_clockwise": 0,
+          "disposition": "keep"
+        },
+        {
+          "page_number": 2,
+          "text": null,
+          "rotation_clockwise": 0,
+          "disposition": "exclude",
+          "reason": "Blank page without text or graphics content"
+        },
+        {
+          "page_number": 3,
+          "text": "S0B-BLANK PAGE 3",
+          "rotation_clockwise": 0,
+          "disposition": "keep"
+        }
+      ],
+      "expected_output_order": [1, 3],
+      "documents": [[1, 3]]
+    },
+    {
+      "case_id": "separator-two-documents",
+      "split": "dev",
+      "series": "separator-series",
+      "profile": "separator-page",
+      "generator": "clean_text_pages",
+      "pages": [
+        {
+          "page_number": 1,
+          "text": "S0B-SEP DOC A PAGE 1",
+          "rotation_clockwise": 0,
+          "disposition": "keep"
+        },
+        {
+          "page_number": 2,
+          "text": "S0B-SEP DOC A PAGE 2",
+          "rotation_clockwise": 0,
+          "disposition": "keep"
+        },
+        {
+          "page_number": 3,
+          "text": "S0B-SEP SEPARATOR",
+          "rotation_clockwise": 0,
+          "disposition": "exclude",
+          "reason": "Separator sheet dividing two scanned documents"
+        },
+        {
+          "page_number": 4,
+          "text": "S0B-SEP DOC B PAGE 1",
+          "rotation_clockwise": 0,
+          "disposition": "keep"
+        },
+        {
+          "page_number": 5,
+          "text": "S0B-SEP DOC B PAGE 2",
+          "rotation_clockwise": 0,
+          "disposition": "keep"
+        }
+      ],
+      "expected_output_order": [1, 2, 4, 5],
+      "documents": [
+        [1, 2],
+        [4, 5]
+      ]
+    },
+    {
+      "case_id": "scan-simple-three-pages",
+      "split": "test",
+      "series": "scan-series-a",
+      "profile": "scanned-raster",
+      "generator": "raster_scan_pages",
+      "pages": [
+        {
+          "page_number": 1,
+          "text": "S0B-SCAN-A PAGE 1",
+          "rotation_clockwise": 0,
+          "disposition": "keep"
+        },
+        {
+          "page_number": 2,
+          "text": "S0B-SCAN-A PAGE 2",
+          "rotation_clockwise": 0,
+          "disposition": "keep"
+        },
+        {
+          "page_number": 3,
+          "text": "S0B-SCAN-A PAGE 3",
+          "rotation_clockwise": 0,
+          "disposition": "keep"
+        }
+      ],
+      "expected_output_order": [1, 2, 3],
+      "documents": [[1, 2, 3]],
+      "fields": [
+        {
+          "name": "scan-marker",
+          "value": "S0B-SCAN-A PAGE 2",
+          "page_number": 2
+        }
+      ]
+    },
+    {
+      "case_id": "scan-rotated-batch",
+      "split": "test",
+      "series": "scan-series-a",
+      "profile": "scanned-raster",
+      "generator": "raster_scan_pages",
+      "pages": [
+        {
+          "page_number": 1,
+          "text": "S0B-SCAN-ROT PAGE 1",
+          "rotation_clockwise": 90,
+          "disposition": "keep"
+        },
+        {
+          "page_number": 2,
+          "text": "S0B-SCAN-ROT PAGE 2",
+          "rotation_clockwise": 0,
+          "disposition": "keep"
+        },
+        {
+          "page_number": 3,
+          "text": "S0B-SCAN-ROT PAGE 3",
+          "rotation_clockwise": 180,
+          "disposition": "keep"
+        }
+      ],
+      "expected_output_order": [1, 2, 3],
+      "documents": [[1, 2, 3]]
+    },
+    {
+      "case_id": "scan-blank-excluded",
+      "split": "test",
+      "series": "scan-series-b",
+      "profile": "scanned-raster",
+      "generator": "raster_scan_pages",
+      "pages": [
+        {
+          "page_number": 1,
+          "text": "S0B-SCAN-B PAGE 1",
+          "rotation_clockwise": 0,
+          "disposition": "keep"
+        },
+        {
+          "page_number": 2,
+          "text": "S0B-SCAN-B PAGE 2",
+          "rotation_clockwise": 0,
+          "disposition": "keep"
+        },
+        {
+          "page_number": 3,
+          "text": null,
+          "rotation_clockwise": 0,
+          "disposition": "exclude",
+          "reason": "Blank scanned page without content"
+        },
+        {
+          "page_number": 4,
+          "text": "S0B-SCAN-B PAGE 4",
+          "rotation_clockwise": 0,
+          "disposition": "keep"
+        }
+      ],
+      "expected_output_order": [1, 2, 4],
+      "documents": [[1, 2, 4]]
+    },
+    {
+      "case_id": "clean-form-fields",
+      "split": "test",
+      "series": "form-series",
+      "profile": "clean-digital",
+      "generator": "clean_text_pages",
+      "pages": [
+        {
+          "page_number": 1,
+          "text": "S0B-FORM TITLE",
+          "rotation_clockwise": 0,
+          "disposition": "keep"
+        },
+        {
+          "page_number": 2,
+          "text": "S0B-FORM SIGNATURE",
+          "rotation_clockwise": 0,
+          "disposition": "keep"
+        }
+      ],
+      "expected_output_order": [1, 2],
+      "documents": [[1, 2]],
+      "fields": [
+        {
+          "name": "form-title",
+          "value": "S0B-FORM TITLE",
+          "page_number": 1
+        },
+        {
+          "name": "signature-line",
+          "value": "S0B-FORM SIGNATURE",
+          "page_number": 2
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+name: Resolve a decision
+description: Open operator, architecture, license, or provider decision with options.
+title: "[Decision] "
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Concrete decision
+      description: Which information or decision is needed, and from whom?
+    validations:
+      required: true
+  - type: textarea
+    id: options
+    attributes:
+      label: Options and consequences
+      description: Compare benefits, costs, risks, and the simpler alternative.
+    validations:
+      required: true
+  - type: textarea
+    id: recommendation
+    attributes:
+      label: Recommendation and open evidence
+      description: Distinguish facts, assumptions, and recommendation; do not preempt an approval.
+    validations:
+      required: true
+  - type: textarea
+    id: gate
+    attributes:
+      label: Affected work and decision timing
+      description: Linked issues, what exactly is blocked, and what can proceed independently.
+    validations:
+      required: true
+  - type: textarea
+    id: record
+    attributes:
+      label: Resolution and documentation location
+      description: Leave open on creation; later add resolution, rationale, date, and ADR/profile link.

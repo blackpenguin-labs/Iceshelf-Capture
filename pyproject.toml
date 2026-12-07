@@ -1,0 +1,65 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "iceshelf-capture"
+version = "0.2.0a1"
+description = "Local-first document capture and PDF processing core for Iceshelf"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.12"
+dependencies = [
+  "pikepdf>=9.5,<11",
+  "pillow>=12,<14",
+  "pydantic>=2.10,<3",
+  "pypdfium2>=5.14,<5.16",
+  "typer>=0.15,<1",
+  "zxing-cpp>=3.1,<4",
+]
+
+[project.scripts]
+iceshelf-capture = "iceshelf_capture.cli:app"
+
+[project.optional-dependencies]
+mail = [
+    "aiosmtpd>=1.4.6,<2",
+]
+
+[dependency-groups]
+dev = [
+  "aiosmtpd>=1.4.6,<2",
+  "pytest>=8.3,<10",
+  "pytest-xdist>=3.6,<4",
+  "ruff>=0.11,<1",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/iceshelf_capture"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "/src", "/tests", "/docs", "/examples", "/scripts", "/deploy",
+  "/corpus/*.py", "/corpus/README.md", "/corpus/profiles", "/corpus/synthetic",
+  "/pyproject.toml", "/uv.lock", "/README.md", "/LICENSE", "/NOTICE", "/SECURITY.md",
+  "/CONTRIBUTING.md",
+  "/AGENTS.md", "/CLAUDE.md", "/.python-version", "/.gitignore", "/.dockerignore",
+]
+exclude = [
+  "**/.codegraph", "**/corpus-private", "**/.venv", "**/dist", "**/.spcap",
+  "**/__pycache__", "**/*.pyc", "**/*.pyo", "**/.pytest_cache", "**/.ruff_cache",
+  "**/outputs", "**/results", "**/generated", "**/*.tmp",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+pythonpath = ["."]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

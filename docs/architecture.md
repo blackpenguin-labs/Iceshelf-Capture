@@ -1157,8 +1157,11 @@ producer that renames complete batch directories in.
   receipt files are not rewritten. External strict readers must support `/2` before upgrade. The spool `intake/1` contract is unchanged. There is no copy
   fallback: `EXDEV` or a missing `RENAME_NOREPLACE` stops the promoter.
 - After a quarantine rename, `quarantine_file` compares `(dev, inode, size, mtime_ns)` of the
-  moved file with the identity the decision was based on (#57). A replaced inode (a WebDAV
-  endpoint renaming the real upload over its placeholder) is renamed back into staging with
+  moved file with the identity the decision was based on (#57). A changed entry counts as a
+  replaced inode (a WebDAV endpoint renaming the real upload over its placeholder) when its
+  `(dev, inode)` differs or when it is not a regular file: ext4 can give a new entry, such as a
+  swapped-in symlink, the freed inode number at once, and only a regular file can be the
+  inspected file changed in place. A replaced inode is renamed back into staging with
   no-replace and keeps its completion evidence only if that evidence describes the same inode
   and no overflow occurred; it then waits for a fresh quiet period. If the name is taken again,
   or the same inode changed in place, the file stays quarantined as `unstable` with the moved

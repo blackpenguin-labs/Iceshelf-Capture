@@ -1113,6 +1113,9 @@ producer that renames complete batch directories in.
   by its name or a queued close event: it survives later rounds, a repeated overflow, and a
   rename inside staging, and is retired only when that occurrence is quarantined or has left
   staging; a genuinely new inode under the same name follows the normal close rules (#99).
+  On a filesystem that reuses a freed inode number at once (ext4), a new file can get the
+  number of an occurrence that left before the next quiet scan and inherit its obligation;
+  that can only add an `unobserved_close` quarantine (#9).
   Directory listings are not atomic, so a missing name is never taken as proof that an
   occurrence left: the overflow rescan is repeated (at most three passes per event drain) until
   a list-and-stat pass sees no missing name and is followed by no namespace event (create,
@@ -1196,7 +1199,18 @@ producer that renames complete batch directories in.
   `stayed_in_staging=false`); a claim of continued staging or quarantine likewise re-checks the
   original. The inspected inode found there with other bytes (it changed after the
   inspection, for example during the `unstable` path) is recorded as `unstable` with its current
-  identity and no hash. Anything else, including an ambiguous or unopenable location, raises an
+  identity and no hash. Recovery recognizes the inspected inode by `(dev, inode)` and states a
+  location for the inspected bytes only with a regular file that holds them (#9). In
+  `scan-<id>` or a hidden directory with its manifest, anything else stops recovery for an
+  operator. In a hidden directory without a manifest, anything but a single-link regular file
+  with those bytes is quarantined as `unstable` with its own identity and no hash, even with the
+  receipt's inode number, size, and mtime. Known limit (#9): ext4 can give a new regular file
+  the inspected number once the inspected inode is gone, for example after a delivered batch
+  was deleted. Recovery cannot tell that file from the original: with the same bytes it can
+  count as the original, and with other bytes, a single-link file in staging or quarantine is
+  recorded as the inspected inode changed in place (`unstable`). Telling them apart would need
+  the inode generation or birth time in the receipt. Anything else, including an ambiguous or
+  unopenable location, raises an
   "unresolved" error: no terminal receipt is written, the `promoting` receipt stays, and the
   promoter does not start until an operator resolves it (#102). The error ends with
   `Promotion receipt: <id>.promoting.json.`; while it stands, neither `iceshelf-capture promote` nor

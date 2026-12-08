@@ -21,6 +21,7 @@ from iceshelf_capture.promote_recovery import (
     changed_in_place,
     matches_source,
     publication_residue,
+    unproven,
 )
 from iceshelf_capture.publication import canonical_json
 from iceshelf_capture.resume import fault_point
@@ -259,7 +260,7 @@ class Handover:
                     result = self.quarantine_file(name, current, "unstable", record=record)
                 else:
                     # Like any non-regular entry in staging, it stays there and the next round
-                    # blocks it; it never enters quarantine (see quarantine_file).
+                    # blocks it; only a crash before this rollback lets recovery quarantine it.
                     result = self.receipt(
                         record.model_copy(
                             update={
@@ -392,11 +393,15 @@ class Handover:
                         record.model_copy(update={"state": "promoted", "location": final})
                     )
                 if listing == {record.staging_name}:
+                    # The hand-over hashes the moved file before it writes the manifest, so
+                    # inode number, size and mtime prove nothing yet: ext4 can give a new
+                    # entry the freed number (#9).
+                    found = unproven(target, record)
                     result = self.quarantine_file(
                         record.staging_name,
-                        record.identity,
-                        "interrupted",
-                        record=record,
+                        (found or record).identity,
+                        "interrupted" if found is None else "unstable",
+                        record=found or record,
                         source=target,
                     )
                 elif not listing:
@@ -470,8 +475,13 @@ class Handover:
         if read_json(target, "intake.json") != canonical_json(self.manifest(record)) + b"\n":
             raise CaptureError("Promotion manifest differs from its receipt.")
         info = os.stat(record.staging_name, dir_fd=target, follow_symlinks=False)
-        if identity_of(info)[:2] != record.identity[:2] or hash_file(
-            record.staging_name, dir_fd=target, limit=record.size_bytes
-        ) != (record.sha256, record.size_bytes):
+        # Only a regular file is hashed: ext4 can give a symlink the inspected file's freed
+        # inode number, and opening it without following links raises ELOOP (#9).
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or identity_of(info)[:2] != record.identity[:2]
+            or hash_file(record.staging_name, dir_fd=target, limit=record.size_bytes)
+            != (record.sha256, record.size_bytes)
+        ):
             raise CaptureError("Interrupted promotion differs from inspected bytes.")
         fsync_directory(target)

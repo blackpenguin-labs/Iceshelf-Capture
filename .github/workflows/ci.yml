@@ -14,7 +14,7 @@ jobs:
   scope:
     # #98, #11: a change that only touches documentation skips core, isolation-preflight, and
     # isolation-container. Documentation is docs/**, openwiki/**, AGENTS.md, CLAUDE.md,
-    # CONTRIBUTING.md, SECURITY.md, .github/ISSUE_TEMPLATE/**, and
+    # GEMINI.md, CONTRIBUTING.md, SECURITY.md, .github/ISSUE_TEMPLATE/**, and
     # .github/pull_request_template.md. README.md is the package's readme and becomes wheel
     # metadata, so it stays code, like the rest of .github/. The Docs workflow and fast still
     # check a documentation change, and a job skipped by its `if` reports success to required
@@ -34,7 +34,7 @@ jobs:
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: |
-          docs='^(docs/|openwiki/|\.github/ISSUE_TEMPLATE/|\.github/pull_request_template\.md$|(AGENTS|CLAUDE|CONTRIBUTING|SECURITY)\.md$)'
+          docs='^(docs/|openwiki/|\.github/ISSUE_TEMPLATE/|\.github/pull_request_template\.md$|(AGENTS|CLAUDE|GEMINI|CONTRIBUTING|SECURITY)\.md$)'
           code=true
           if [ -n "$BASE" ] && ! [[ "$BASE" =~ ^0+$ ]] \
             && files=$(git diff --no-renames --name-only "$BASE" HEAD) && [ -n "$files" ]; then

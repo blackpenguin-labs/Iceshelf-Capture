@@ -259,6 +259,7 @@ DOCUMENTATION = (
     "openwiki/new/deep.md",
     "AGENTS.md",
     "CLAUDE.md",
+    "GEMINI.md",
     "CONTRIBUTING.md",
     "SECURITY.md",
     ".github/ISSUE_TEMPLATE/01-bug.yml",
@@ -305,6 +306,7 @@ def test_documentation_changes_skip_core(repo, names):
         ("pull_request_template.md",),
         ("src/AGENTS.md",),
         ("AGENTS.md.orig",),
+        ("src/GEMINI.md",),
         ("SECURITY.mdx",),
     ],
 )

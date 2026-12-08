@@ -1113,6 +1113,9 @@ producer that renames complete batch directories in.
   by its name or a queued close event: it survives later rounds, a repeated overflow, and a
   rename inside staging, and is retired only when that occurrence is quarantined or has left
   staging; a genuinely new inode under the same name follows the normal close rules (#99).
+  On a filesystem that reuses a freed inode number at once (ext4), a new file can get the
+  number of an occurrence that left before the next quiet scan and inherit its obligation;
+  that can only add an `unobserved_close` quarantine (#9).
   Directory listings are not atomic, so a missing name is never taken as proof that an
   occurrence left: the overflow rescan is repeated (at most three passes per event drain) until
   a list-and-stat pass sees no missing name and is followed by no namespace event (create,
@@ -1196,7 +1199,13 @@ producer that renames complete batch directories in.
   `stayed_in_staging=false`); a claim of continued staging or quarantine likewise re-checks the
   original. The inspected inode found there with other bytes (it changed after the
   inspection, for example during the `unstable` path) is recorded as `unstable` with its current
-  identity and no hash. Anything else, including an ambiguous or unopenable location, raises an
+  identity and no hash. Recovery recognizes the inspected inode by `(dev, inode)` and hashes
+  only a regular file; a batch entry of another type differs from the inspected bytes (#9).
+  Known limit (#9): ext4 can give a new file the inspected number once the inspected inode is
+  gone, for example after a delivered batch was deleted. Recovery cannot tell that file
+  from the original: the same bytes count as the original in staging or quarantine, other bytes
+  as `unstable`. Telling them apart would need the inode generation or birth time in the
+  receipt. Anything else, including an ambiguous or unopenable location, raises an
   "unresolved" error: no terminal receipt is written, the `promoting` receipt stays, and the
   promoter does not start until an operator resolves it (#102). The error ends with
   `Promotion receipt: <id>.promoting.json.`; while it stands, neither `iceshelf-capture promote` nor

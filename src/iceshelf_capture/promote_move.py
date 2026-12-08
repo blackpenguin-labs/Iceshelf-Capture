@@ -470,8 +470,13 @@ class Handover:
         if read_json(target, "intake.json") != canonical_json(self.manifest(record)) + b"\n":
             raise CaptureError("Promotion manifest differs from its receipt.")
         info = os.stat(record.staging_name, dir_fd=target, follow_symlinks=False)
-        if identity_of(info)[:2] != record.identity[:2] or hash_file(
-            record.staging_name, dir_fd=target, limit=record.size_bytes
-        ) != (record.sha256, record.size_bytes):
+        # Only a regular file is hashed: ext4 can give a symlink the inspected file's freed
+        # inode number, and opening it without following links raises ELOOP (#9).
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or identity_of(info)[:2] != record.identity[:2]
+            or hash_file(record.staging_name, dir_fd=target, limit=record.size_bytes)
+            != (record.sha256, record.size_bytes)
+        ):
             raise CaptureError("Interrupted promotion differs from inspected bytes.")
         fsync_directory(target)

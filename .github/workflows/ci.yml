@@ -12,10 +12,14 @@ permissions:
 
 jobs:
   scope:
-    # #98: a change that only touches docs/** skips core. The Docs workflow
-    # still checks it, and a job skipped by its `if` reports success to required checks.
-    # Anything else, an unknown base (first push, force push), or a failed diff runs core;
-    # --no-renames lists both sides of a move, so moving code into docs/ still runs core.
+    # #98, #11: a change that only touches documentation skips core, isolation-preflight, and
+    # isolation-container. Documentation is docs/**, openwiki/**, AGENTS.md, CLAUDE.md,
+    # CONTRIBUTING.md, SECURITY.md, .github/ISSUE_TEMPLATE/**, and
+    # .github/pull_request_template.md. README.md is the package's readme and becomes wheel
+    # metadata, so it stays code, like the rest of .github/. The Docs workflow and fast still
+    # check a documentation change, and a job skipped by its `if` reports success to required
+    # checks. Anything else, an unknown base (first push, force push), or a failed diff runs
+    # every job; --no-renames lists both sides of a move, so moving code into docs/ still runs.
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -30,20 +34,22 @@ jobs:
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: |
+          docs='^(docs/|openwiki/|\.github/ISSUE_TEMPLATE/|\.github/pull_request_template\.md$|(AGENTS|CLAUDE|CONTRIBUTING|SECURITY)\.md$)'
           code=true
           if [ -n "$BASE" ] && ! [[ "$BASE" =~ ^0+$ ]] \
             && files=$(git diff --no-renames --name-only "$BASE" HEAD) && [ -n "$files" ]; then
-            if ! grep -qvE '^docs/' <<<"$files"; then code=false; fi
+            if ! grep -qvE "$docs" <<<"$files"; then code=false; fi
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
 
   fast:
-    # Early signal, not a gate: lint, workflow syntax, and a short list of contract tests that
-    # need no sandbox, no OCR data, and no model. It is not a required check. core keeps the
-    # strict suite, OCR, and the wheel smokes, and stays the evidence for a merge.
-    # It does not wait for scope and installs nothing beyond uv, so it reports while core
-    # provisions its runner and runs the strict suite. It also runs on a docs-only change,
-    # where core is skipped, because the contract tests read docs/consumer-contract.md.
+    # A required check (#11): lint, workflow syntax, and a short list of contract tests that
+    # need no sandbox, no OCR data, and no model. It holds every contract test that reads a
+    # documentation file, so a documentation-only change, where core is skipped, cannot break
+    # them unnoticed. core keeps the strict suite, OCR, and the wheel smokes, these tests
+    # included, and stays the evidence for a code change.
+    # It does not wait for scope and installs nothing beyond uv, so it runs on every change and
+    # reports while core provisions its runner and runs the strict suite.
     # A newer push to the same pull request cancels the older run of this job only. Push runs
     # get a group of their own and are never cancelled.
     runs-on: ubuntu-24.04
@@ -66,18 +72,22 @@ jobs:
         run: scripts/check-workflows.sh
       - name: Contract tests (short list)
         # Each entry is collected by name; an entry that no longer exists fails the step.
+        # The documentation contract tests read docs/consumer-contract.md and
+        # docs/native-licenses.md.
         run: >-
           uv run --no-sync pytest
           tests/test_ci_workflow.py
           tests/test_ci_pinned_leg.py
           tests/test_consumer_contract.py
           tests/test_error_catalogue.py
+          tests/test_license_inventory.py
+          tests/test_readiness_contract.py
           tests/test_worker_protocol.py::test_strict_request
 
   core:
     needs: scope
-    # Run core unless scope succeeded and found a docs-only change: a failed scope job must
-    # not turn into a skipped, and therefore green, core check.
+    # Run core unless scope succeeded and found a documentation-only change: a failed scope job
+    # must not turn into a skipped, and therefore green, core check.
     if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
     # A GitHub-hosted Ubuntu 24.04 VM of its own (ADR 0002, amendment 2026-12-07). The job
     # installs bubblewrap, libseccomp, and Tesseract deu/eng/osd itself. Each job gets a fresh
@@ -230,10 +240,13 @@ jobs:
 
   isolation-preflight:
     # ADR 0002: provision and verify the strict-isolation prerequisites of a GitHub-hosted
-    # Ubuntu 24.04 runner as a check of its own. It runs on every change, also when core is
-    # skipped for a docs-only one. This job and core run on different VMs, so core provisions
-    # and probes its own runner with the same two scripts before it installs anything else.
-    # Measured 2026-12-07: 19 s, of which provisioning takes 13 s.
+    # Ubuntu 24.04 runner as a check of its own. This job and core run on different VMs, so
+    # core provisions and probes its own runner with the same two scripts before it installs
+    # anything else. #11: like core, it is skipped for a documentation-only change, and a
+    # failed scope job still runs it. Measured 2026-12-07: 19 s, of which provisioning takes
+    # 13 s.
+    needs: scope
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -252,7 +265,10 @@ jobs:
     # The base selects the bubblewrap version: 0.9 (Ubuntu 24.04) and 0.12 (Debian 13, #70).
     # #92 made the job conditional while hosted runners did not start for the archive (account
     # billing). With every job on hosted runners (ADR 0002, amendment 2026-12-07) it runs on
-    # every push and pull request again. Measured 2026-12-07: about one minute per leg.
+    # every push and pull request again, except a documentation-only change (#11), with the
+    # same condition as core. Measured 2026-12-07: about one minute per leg.
+    needs: scope
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:

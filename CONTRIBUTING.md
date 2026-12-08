@@ -47,9 +47,11 @@ the clean wheel/entry-point smoke check outside the source tree. Prose/template-
 need focused content/link/syntax checks rather than artificial runtime tests.
 Report PASS/FAIL/NOT_RUN honestly with evidence or a reason.
 
-CI runs six jobs on a pull request, each on a GitHub-hosted Ubuntu 24.04 runner. `scope`,
-`fast`, `core`, `isolation-preflight`, and `docs` are the required checks of the ruleset on
-`main`. `isolation-container` checks strict isolation in the documented container setup and
+CI runs seven jobs on a pull request, each on a GitHub-hosted Ubuntu 24.04 runner. `scope`,
+`fast`, `core`, `isolation-preflight`, `docs`, and `Secret scan (gitleaks)` are the required
+checks of the ruleset on `main`. The secret scan (`.github/workflows/secrets.yml`) runs gitleaks
+over the whole history with the rules in `.gitleaks.toml`; a real finding is rotated, and only a
+reviewed synthetic test value gets an allowlist entry, by rule, file, and exact value. `isolation-container` checks strict isolation in the documented container setup and
 reports one check per container base. `fast` runs ruff, `scripts/check-workflows.sh`, and a
 short list of contract tests that start no worker and need no OCR data or model, among them
 every test that reads a documentation file. It waits for no other job and runs on every change.

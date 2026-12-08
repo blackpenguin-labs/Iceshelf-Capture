@@ -20,9 +20,6 @@ description = "Absolute path into a personal home directory"
 regex = '''(?:/home|/Users)/([A-Za-z][A-Za-z0-9._-]{1,31})/'''
 secretGroup = 1
 keywords = ["/home/", "/users/"]
-[[rules.allowlists]]
-description = "Placeholder user names that tests and docs use instead of a real account."
-regexes = ['''^(user|someone|op|operator|runner|example|evil|go|sentinel-path)$''']
 
 [[allowlists]]
 description = "Synthetic annotation value in a test that checks excluded annotations stay out of the output; not a key."

@@ -75,7 +75,7 @@ changes that main does not have yet. This index lists only files that are in thi
 | Question | Document |
 | --- | --- |
 | Issues, priorities, status, pull requests, validation, documentation upkeep | [CONTRIBUTING](../CONTRIBUTING.md) |
-| Rules for coding agents | [AGENTS.md](../AGENTS.md); Claude Code starts at [CLAUDE.md](../CLAUDE.md) |
+| Rules for coding agents | [AGENTS.md](../AGENTS.md); Claude Code starts at [CLAUDE.md](../CLAUDE.md), Gemini tools at [GEMINI.md](../GEMINI.md) |
 | Report a vulnerability | [Security policy](../SECURITY.md) |
 | Agnostic target, delivery stages and dependencies | [Roadmap](roadmap.md) |
 | PR description fields | [PR template](../.github/pull_request_template.md) |

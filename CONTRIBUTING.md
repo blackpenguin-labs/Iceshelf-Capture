@@ -60,7 +60,7 @@ change.
 
 A documentation-only change skips `core`, `isolation-preflight`, and `isolation-container`; a
 job skipped by its condition reports success to a required check. Documentation means
-`docs/`, `openwiki/`, `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `SECURITY.md`,
+`docs/`, `openwiki/`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `CONTRIBUTING.md`, `SECURITY.md`,
 `.github/ISSUE_TEMPLATE/`, and `.github/pull_request_template.md`. `README.md` is the package's
 readme and becomes wheel metadata, so a change to it runs every job, as does a change to any
 other path, an unknown base, or a failed `scope` job. A new test that reads a documentation file
@@ -108,9 +108,9 @@ when they disagree, the authority wins and the copy is corrected.
 | Task acceptance, progress, and priority | Live GitHub issues and PRs |
 | Product direction and delivery dependencies | [Roadmap](docs/roadmap.md) |
 
-Decisions go into ADRs and progress into issues. Entry points (README, AGENTS.md, CLAUDE.md)
-point to the live issues for the current work instead of naming a next issue. The README stays
-an overview: it holds no command reference, contract detail, limit, or delivery history.
+Decisions go into ADRs and progress into issues. Entry points (README, AGENTS.md, CLAUDE.md,
+GEMINI.md) point to the live issues for the current work instead of naming a next issue. The
+README stays an overview: it holds no command reference, contract detail, limit, or delivery history.
 Material of that kind goes to its reference under `docs/` and gets at most one line and a link
 in the README. The [documentation index](docs/README.md) defines the document states (current,
 decision). A design from an open PR is described as proposed until it is merged.

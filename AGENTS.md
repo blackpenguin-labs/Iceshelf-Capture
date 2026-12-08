@@ -90,6 +90,10 @@ named integration.
 
 ## Agents and roles
 
+Every issue form ends with an agent assignment section (agent, model, effort, host); the
+`agent-labels` workflow turns it into `harness:*`, `effort:*`, and `host:*` labels. The
+organization contract is `docs/agent-assignment.md` in `blackpenguin-labs/.github`.
+
 One controller (Claude Code or Codex) owns a task: it clarifies it, writes the acceptance
 cases before an implementation is handed over, integrates, runs the final checks, and
 reports. It may do all of the work itself. When it delegates, for example to worker

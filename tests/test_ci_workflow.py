@@ -409,21 +409,41 @@ def test_every_fast_selection_names_an_existing_test():
 # --- actions are pinned and no job keeps the checkout token ---------------------------------
 
 WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+# Callers of the organization's reusable workflows: no steps, so no actions and no checkout.
+ORG_CALLERS = {"agent-labels.yml"}
+STEP_WORKFLOWS = [w for w in WORKFLOWS if w.name not in ORG_CALLERS]
 
 
 def test_every_action_is_pinned_to_a_commit_with_its_version():
     """A tag can move; a full commit SHA cannot. Dependabot reads the version comment."""
     pinned = r"- uses: [\w.-]+/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+"
-    assert len(WORKFLOWS) == 3
-    for workflow in WORKFLOWS:
+    assert len(STEP_WORKFLOWS) == 3
+    for workflow in STEP_WORKFLOWS:
         used = [line.strip() for line in workflow.read_text().splitlines() if "uses:" in line]
         assert used, workflow.name
         for line in used:
             assert re.fullmatch(pinned, line), f"{workflow.name}: {line}"
 
 
-def test_no_job_keeps_the_checkout_credentials():
+def test_org_callers_pin_the_reusable_workflow_to_a_commit():
+    """blackpenguin-labs/.github has no release tags, so the comment names the branch and date."""
+    reusable = (
+        r"uses: blackpenguin-labs/\.github/\.github/workflows/[\w.-]+\.yml"
+        r"@[0-9a-f]{40} # main \d{4}-\d{2}-\d{2}"
+    )
+    assert {w.name for w in WORKFLOWS} - {w.name for w in STEP_WORKFLOWS} == ORG_CALLERS
     for workflow in WORKFLOWS:
+        if workflow.name not in ORG_CALLERS:
+            continue
+        text = workflow.read_text()
+        used = [line.strip() for line in text.splitlines() if "uses:" in line]
+        assert len(used) == 1, f"{workflow.name}: {used}"
+        assert re.fullmatch(reusable, used[0]), f"{workflow.name}: {used[0]}"
+        assert "steps:" not in text, workflow.name
+
+
+def test_no_job_keeps_the_checkout_credentials():
+    for workflow in STEP_WORKFLOWS:
         lines = workflow.read_text().splitlines()
         checkouts = [i for i, line in enumerate(lines) if "uses: actions/checkout@" in line]
         assert checkouts, workflow.name

@@ -1147,7 +1147,19 @@ producer that renames complete batch directories in.
 - `promote_move` hands over in this order: receipt `<id>.promoting.json`, directory
   `SPOOL/.spcap-promote-<id>`, `renameat2(RENAME_NOREPLACE)` of the file into it with an inode
   check, `intake.json` with name, size, and `sha256`, rename of the directory to
-  `SPOOL/scan-<id>`, receipt `<id>.promoted.json`. Quarantine renames the file to
+  `SPOOL/scan-<id>`, receipt `<id>.promoted.json`. The moved entry must be a regular file with
+  the inspected `(dev, inode)` and bytes; anything else is renamed back to staging, and the
+  promotion closes as `unstable` with the moved entry's identity and no hash. A regular file
+  is then quarantined. An entry that is not a regular file is not hashed and stays in staging
+  (`stayed_in_staging`, no location), where the promoter's next round blocks it like any other
+  non-regular entry (#9); ext4 can give such an entry, for example a swapped-in symlink, the
+  inspected file's freed inode number at once. In `escl-pull` the entry stays in
+  `STATE/downloads` until the next start quarantines it as `interrupted`. The rollback comes
+  before the receipt: a crash between the two leaves the `promoting` receipt unresolved for an
+  operator (see startup recovery below). A crash after the move out of staging and before the
+  rollback leaves the entry in the hidden directory, where startup recovery quarantines it as
+  `unstable`, whatever its type.
+  Quarantine renames the file to
   `STATE/quarantine/<id>-<name>` (basename truncated to 255 bytes; the receipt keeps the full
   name and its bytes as hex) and publishes `<id>.quarantined.json`. Receipts
   (`promote-receipt/2`) are published by exclusive hard link and never rewritten. `/2` adds

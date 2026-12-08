@@ -98,12 +98,16 @@ def test_a_probe_that_cannot_build_the_sandbox_exits_nonzero(tmp_path):
 
 
 def test_the_required_jobs_keep_their_names():
-    """The ruleset on main requires scope, fast, core, isolation-preflight, and docs by job name.
+    """The ruleset on main requires scope, fast, core, isolation-preflight, docs, and secrets.
 
-    A renamed job leaves its required check absent, so no pull request could merge.
+    A renamed job leaves its required check absent, so no pull request could merge. The secret
+    scan reports under its display name, so that name is fixed too.
     """
     assert {"scope", "fast", "core", "isolation-preflight"} <= job_names(WORKFLOW)
     assert job_names(WORKFLOW.with_name("docs.yml")) == {"docs"}
+    secrets = WORKFLOW.with_name("secrets.yml")
+    assert job_names(secrets) == {"secrets"}
+    assert "    name: Secret scan (gitleaks)" in secrets.read_text().splitlines()
     assert job_names(WORKFLOW) == {
         "scope",
         "fast",
@@ -158,7 +162,7 @@ def off_hosted(workflow: Path) -> list[str]:
 
 
 def test_every_job_runs_on_a_github_hosted_runner():
-    for workflow in (WORKFLOW, WORKFLOW.with_name("docs.yml")):
+    for workflow in (WORKFLOW, WORKFLOW.with_name("docs.yml"), WORKFLOW.with_name("secrets.yml")):
         assert off_hosted(workflow) == [], workflow.name
 
 
@@ -410,7 +414,7 @@ WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
 def test_every_action_is_pinned_to_a_commit_with_its_version():
     """A tag can move; a full commit SHA cannot. Dependabot reads the version comment."""
     pinned = r"- uses: [\w.-]+/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+"
-    assert len(WORKFLOWS) == 2
+    assert len(WORKFLOWS) == 3
     for workflow in WORKFLOWS:
         used = [line.strip() for line in workflow.read_text().splitlines() if "uses:" in line]
         assert used, workflow.name

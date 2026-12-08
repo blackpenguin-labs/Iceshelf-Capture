@@ -186,3 +186,8 @@ documentation file (`tests/test_consumer_contract.py`, `tests/test_error_catalog
 change cannot break them while `core` is skipped; `tests/test_ci_workflow.py` fails for a test
 file that joins a path under `docs/` and is missing from that list. The required checks of the
 ruleset on `main` are `scope`, `fast`, `core`, `isolation-preflight`, and `docs` (#8).
+
+Amendment (2026-12-08, secret scan): `.github/workflows/secrets.yml` adds the job `secrets`,
+which reports as `Secret scan (gitleaks)` and runs on `ubuntu-24.04` like every other job. It
+scans the whole history with gitleaks and the rules in `.gitleaks.toml`, runs on every change,
+documentation included, and becomes the sixth required check of the ruleset on `main`.

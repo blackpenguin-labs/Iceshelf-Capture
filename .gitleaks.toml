@@ -1,0 +1,39 @@
+# gitleaks configuration for the workflow .github/workflows/secrets.yml, which scans the whole
+# history. The default rules stay active, plus one rule against personal home paths.
+#
+# An allowlist entry is added only for a reviewed false positive, as narrow as it can be: one
+# rule, the file it occurs in AND a regex for the exact synthetic value (`condition = "AND"`),
+# with a description of why it is harmless. .gitleaksignore stays empty and `gitleaks:allow`
+# comments are ignored. A real secret is never allowlisted: rotate it, then remove it.
+
+title = "Iceshelf-Capture"
+
+[extend]
+useDefault = true
+
+# Private paths stay out of Git (AGENTS.md, "Integrity"). The finding is the user name (group 1):
+# the default global allowlist ignores secrets that are whole paths below /home or /Users, so the
+# rule must not report the path itself.
+[[rules]]
+id = "home-directory-path"
+description = "Absolute path into a personal home directory"
+regex = '''(?:/home|/Users)/([A-Za-z][A-Za-z0-9._-]{1,31})/'''
+secretGroup = 1
+keywords = ["/home/", "/users/"]
+[[rules.allowlists]]
+description = "Placeholder user names that tests and docs use instead of a real account."
+regexes = ['''^(user|someone|op|operator|runner|example|evil|go|sentinel-path)$''']
+
+[[allowlists]]
+description = "Synthetic annotation value in a test that checks excluded annotations stay out of the output; not a key."
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^tests/test_annotation_references\.py$''']
+regexes = ['''^ExcludedAnnotationSecret74$''']
+
+[[allowlists]]
+description = "Synthetic value (base64 of 'foobar-secret') in a log-redaction test; not a key."
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^tests/test_mail_receive\.py$''']
+regexes = ['''^Zm9vYmFyLXNlY3JldA$''']

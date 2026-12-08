@@ -191,3 +191,12 @@ Amendment (2026-12-08, secret scan): `.github/workflows/secrets.yml` adds the jo
 which reports as `Secret scan (gitleaks)` and runs on `ubuntu-24.04` like every other job. It
 scans the whole history with gitleaks and the rules in `.gitleaks.toml`, runs on every change,
 documentation included, and becomes the sixth required check of the ruleset on `main`.
+
+Amendment (2026-12-08, agent labels): `.github/workflows/agent-labels.yml` calls the
+organization's reusable workflow `agent-labels` from `blackpenguin-labs/.github`, pinned to a
+commit because that repository has no release tags. It runs only on issue events, on a
+GitHub-hosted runner, checks out nothing, and holds only `issues: write`: it sets the
+`harness:*`, `effort:*`, and `host:*` labels from the agent assignment section that every issue
+form now ends with. It is no pull request check and not part of the ruleset on `main`.
+`tests/test_ci_workflow.py` exempts such callers from the action and checkout rules and checks
+their pin instead.

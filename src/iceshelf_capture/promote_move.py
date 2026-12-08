@@ -21,6 +21,7 @@ from iceshelf_capture.promote_recovery import (
     changed_in_place,
     matches_source,
     publication_residue,
+    unproven,
 )
 from iceshelf_capture.publication import canonical_json
 from iceshelf_capture.resume import fault_point
@@ -259,7 +260,7 @@ class Handover:
                     result = self.quarantine_file(name, current, "unstable", record=record)
                 else:
                     # Like any non-regular entry in staging, it stays there and the next round
-                    # blocks it; it never enters quarantine (see quarantine_file).
+                    # blocks it; only a crash before this rollback lets recovery quarantine it.
                     result = self.receipt(
                         record.model_copy(
                             update={
@@ -392,11 +393,15 @@ class Handover:
                         record.model_copy(update={"state": "promoted", "location": final})
                     )
                 if listing == {record.staging_name}:
+                    # The hand-over hashes the moved file before it writes the manifest, so
+                    # inode number, size and mtime prove nothing yet: ext4 can give a new
+                    # entry the freed number (#9).
+                    found = unproven(target, record)
                     result = self.quarantine_file(
                         record.staging_name,
-                        record.identity,
-                        "interrupted",
-                        record=record,
+                        (found or record).identity,
+                        "interrupted" if found is None else "unstable",
+                        record=found or record,
                         source=target,
                     )
                 elif not listing:

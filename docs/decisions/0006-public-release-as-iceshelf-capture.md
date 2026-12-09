@@ -1,7 +1,8 @@
 # ADR 0006: Public release as iceshelf-capture
 
 Status: accepted, 2026-12-06 (owner order and owner decisions of that day); names amended
-2026-12-07 ([amendment](#amendment-2026-12-07-iceshelf-capture)). Supersedes
+2026-12-07 ([amendment](#amendment-2026-12-07-iceshelf-capture)); copyright holder amended
+2026-12-09 (owner decision: the GitHub account name `plagor44-ux`). Supersedes
 [ADR 0005](0005-license-and-distribution.md).
 
 ADR 0005 kept the package proprietary and internal, and required a new owner decision before
@@ -12,7 +13,7 @@ BlackPenguin. This ADR records that decision.
 
 ## Decisions
 
-1. **License.** Apache License 2.0, copyright holder Linus Stein. `LICENSE` holds the canonical
+1. **License.** Apache License 2.0, copyright holder `plagor44-ux`. `LICENSE` holds the canonical
    license text with the holder in the appendix line, `NOTICE` names the product, the holder,
    and the third-party material in the tree. The package metadata declares
    `License-Expression: Apache-2.0` and ships both files; the classifier

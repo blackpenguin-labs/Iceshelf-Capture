@@ -407,10 +407,10 @@ def test_duplicate_inventory_row_is_rejected():
 
 def test_malformed_version_cell_is_rejected():
     inventory = INVENTORY_FILE.read_text(encoding="utf-8")
-    malformed = inventory.replace(
-        "| `pikepdf` | `10.18.2` |",
-        "| `pikepdf` | 10.18.2 |",
-        1,
+    # Strip the backticks from pikepdf's version cell, whatever the locked version is.
+    malformed, count = re.subn(
+        r"\| `pikepdf` \| `([^`|]+)` \|", r"| `pikepdf` | \1 |", inventory, count=1
     )
+    assert count == 1
     with pytest.raises(AssertionError, match="Invalid Locked version cell.*pikepdf"):
         documented_versions_in_section(malformed, RUNTIME_HEADING)

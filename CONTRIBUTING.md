@@ -47,16 +47,25 @@ the clean wheel/entry-point smoke check outside the source tree. Prose/template-
 need focused content/link/syntax checks rather than artificial runtime tests.
 Report PASS/FAIL/NOT_RUN honestly with evidence or a reason.
 
-CI reports six jobs on a pull request, each on a GitHub-hosted Ubuntu 24.04 runner. `scope`,
-`core`, `isolation-preflight`, and `docs` are the required checks. `isolation-container` checks
-strict isolation in the documented container setup. `fast` is an early signal and not required:
-ruff, `scripts/check-workflows.sh`, and a short list of contract tests that start no worker and
-need no OCR data or model. It waits for no other job and also runs on a docs-only change, where
-`core` is skipped. A green `fast` is not merge evidence; `core` carries the
-strict suite, OCR, and the wheel smokes. Making `fast` required is a
-separate decision on the branch rule. `core` is skipped only when every changed path is under
-`docs/`; the entry points in the repository root (README.md, AGENTS.md,
-CLAUDE.md, CONTRIBUTING.md) are not, so a change to them runs `core`. After a workflow change, run
+CI runs seven jobs on a pull request, each on a GitHub-hosted Ubuntu 24.04 runner. `scope`,
+`fast`, `core`, `isolation-preflight`, `docs`, and `Secret scan (gitleaks)` are the required
+checks of the ruleset on `main`. The secret scan (`.github/workflows/secrets.yml`) runs gitleaks
+over the whole history with the rules in `.gitleaks.toml`; a real finding is rotated, and only a
+reviewed synthetic test value gets an allowlist entry, by rule, file, and exact value. `isolation-container` checks strict isolation in the documented container setup and
+reports one check per container base. `fast` runs ruff, `scripts/check-workflows.sh`, and a
+short list of contract tests that start no worker and need no OCR data or model, among them
+every test that reads a documentation file. It waits for no other job and runs on every change.
+`core` carries the strict suite, OCR, and the wheel smokes, and stays the evidence for a code
+change.
+
+A documentation-only change skips `core`, `isolation-preflight`, and `isolation-container`; a
+job skipped by its condition reports success to a required check. Documentation means
+`docs/`, `openwiki/`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `CONTRIBUTING.md`, `SECURITY.md`,
+`.github/ISSUE_TEMPLATE/`, and `.github/pull_request_template.md`. `README.md` is the package's
+readme and becomes wheel metadata, so a change to it runs every job, as does a change to any
+other path, an unknown base, or a failed `scope` job. A new test that reads a documentation file
+belongs in the `fast` list; `tests/test_ci_workflow.py` fails for a test file that joins a path
+under `docs/` and is missing there. After a workflow change, run
 `scripts/check-workflows.sh` (pinned, checksum-verified actionlint, cached under
 `~/.cache/iceshelf-capture/`; set `ACTIONLINT` to use another binary) and
 `uv run --no-sync pytest tests/test_ci_workflow.py tests/test_ci_pinned_leg.py`, which runs
@@ -99,9 +108,9 @@ when they disagree, the authority wins and the copy is corrected.
 | Task acceptance, progress, and priority | Live GitHub issues and PRs |
 | Product direction and delivery dependencies | [Roadmap](docs/roadmap.md) |
 
-Decisions go into ADRs and progress into issues. Entry points (README, AGENTS.md, CLAUDE.md)
-point to the live issues for the current work instead of naming a next issue. The README stays
-an overview: it holds no command reference, contract detail, limit, or delivery history.
+Decisions go into ADRs and progress into issues. Entry points (README, AGENTS.md, CLAUDE.md,
+GEMINI.md) point to the live issues for the current work instead of naming a next issue. The
+README stays an overview: it holds no command reference, contract detail, limit, or delivery history.
 Material of that kind goes to its reference under `docs/` and gets at most one line and a link
 in the README. The [documentation index](docs/README.md) defines the document states (current,
 decision). A design from an open PR is described as proposed until it is merged.

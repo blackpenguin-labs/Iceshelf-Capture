@@ -1113,6 +1113,9 @@ producer that renames complete batch directories in.
   by its name or a queued close event: it survives later rounds, a repeated overflow, and a
   rename inside staging, and is retired only when that occurrence is quarantined or has left
   staging; a genuinely new inode under the same name follows the normal close rules (#99).
+  On a filesystem that reuses a freed inode number at once (ext4), a new file can get the
+  number of an occurrence that left before the next quiet scan and inherit its obligation;
+  that can only add an `unobserved_close` quarantine (#9).
   Directory listings are not atomic, so a missing name is never taken as proof that an
   occurrence left: the overflow rescan is repeated (at most three passes per event drain) until
   a list-and-stat pass sees no missing name and is followed by no namespace event (create,
@@ -1147,7 +1150,19 @@ producer that renames complete batch directories in.
 - `promote_move` hands over in this order: receipt `<id>.promoting.json`, directory
   `SPOOL/.spcap-promote-<id>`, `renameat2(RENAME_NOREPLACE)` of the file into it with an inode
   check, `intake.json` with name, size, and `sha256`, rename of the directory to
-  `SPOOL/scan-<id>`, receipt `<id>.promoted.json`. Quarantine renames the file to
+  `SPOOL/scan-<id>`, receipt `<id>.promoted.json`. The moved entry must be a regular file with
+  the inspected `(dev, inode)` and bytes; anything else is renamed back to staging, and the
+  promotion closes as `unstable` with the moved entry's identity and no hash. A regular file
+  is then quarantined. An entry that is not a regular file is not hashed and stays in staging
+  (`stayed_in_staging`, no location), where the promoter's next round blocks it like any other
+  non-regular entry (#9); ext4 can give such an entry, for example a swapped-in symlink, the
+  inspected file's freed inode number at once. In `escl-pull` the entry stays in
+  `STATE/downloads` until the next start quarantines it as `interrupted`. The rollback comes
+  before the receipt: a crash between the two leaves the `promoting` receipt unresolved for an
+  operator (see startup recovery below). A crash after the move out of staging and before the
+  rollback leaves the entry in the hidden directory, where startup recovery quarantines it as
+  `unstable`, whatever its type.
+  Quarantine renames the file to
   `STATE/quarantine/<id>-<name>` (basename truncated to 255 bytes; the receipt keeps the full
   name and its bytes as hex) and publishes `<id>.quarantined.json`. Receipts
   (`promote-receipt/2`) are published by exclusive hard link and never rewritten. `/2` adds
@@ -1157,8 +1172,11 @@ producer that renames complete batch directories in.
   receipt files are not rewritten. External strict readers must support `/2` before upgrade. The spool `intake/1` contract is unchanged. There is no copy
   fallback: `EXDEV` or a missing `RENAME_NOREPLACE` stops the promoter.
 - After a quarantine rename, `quarantine_file` compares `(dev, inode, size, mtime_ns)` of the
-  moved file with the identity the decision was based on (#57). A replaced inode (a WebDAV
-  endpoint renaming the real upload over its placeholder) is renamed back into staging with
+  moved file with the identity the decision was based on (#57). A changed entry counts as a
+  replaced inode (a WebDAV endpoint renaming the real upload over its placeholder) when its
+  `(dev, inode)` differs or when it is not a regular file: ext4 can give a new entry, such as a
+  swapped-in symlink, the freed inode number at once, and only a regular file can be the
+  inspected file changed in place. A replaced inode is renamed back into staging with
   no-replace and keeps its completion evidence only if that evidence describes the same inode
   and no overflow occurred; it then waits for a fresh quiet period. If the name is taken again,
   or the same inode changed in place, the file stays quarantined as `unstable` with the moved
@@ -1181,7 +1199,18 @@ producer that renames complete batch directories in.
   `stayed_in_staging=false`); a claim of continued staging or quarantine likewise re-checks the
   original. The inspected inode found there with other bytes (it changed after the
   inspection, for example during the `unstable` path) is recorded as `unstable` with its current
-  identity and no hash. Anything else, including an ambiguous or unopenable location, raises an
+  identity and no hash. Recovery recognizes the inspected inode by `(dev, inode)` and states a
+  location for the inspected bytes only with a regular file that holds them (#9). In
+  `scan-<id>` or a hidden directory with its manifest, anything else stops recovery for an
+  operator. In a hidden directory without a manifest, anything but a single-link regular file
+  with those bytes is quarantined as `unstable` with its own identity and no hash, even with the
+  receipt's inode number, size, and mtime. Known limit (#9): ext4 can give a new regular file
+  the inspected number once the inspected inode is gone, for example after a delivered batch
+  was deleted. Recovery cannot tell that file from the original: with the same bytes it can
+  count as the original, and with other bytes, a single-link file in staging or quarantine is
+  recorded as the inspected inode changed in place (`unstable`). Telling them apart would need
+  the inode generation or birth time in the receipt. Anything else, including an ambiguous or
+  unopenable location, raises an
   "unresolved" error: no terminal receipt is written, the `promoting` receipt stays, and the
   promoter does not start until an operator resolves it (#102). The error ends with
   `Promotion receipt: <id>.promoting.json.`; while it stands, neither `iceshelf-capture promote` nor

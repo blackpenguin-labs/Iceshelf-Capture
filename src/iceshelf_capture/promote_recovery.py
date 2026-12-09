@@ -35,6 +35,28 @@ def matches_source(directory: int, name: str, record: PromoteReceipt) -> bool:
         return False
 
 
+def unproven(directory: int, record: PromoteReceipt) -> PromoteReceipt | None:
+    """The receipt for the entry actually found, unless it is the inspected original."""
+    if matches_source(directory, record.staging_name, record):
+        return None
+    try:
+        info = os.stat(record.staging_name, dir_fd=directory, follow_symlinks=False)
+    except OSError:
+        raise CaptureError(
+            "Interrupted promotion location is unresolved; retain its receipt."
+        ) from None
+    current = identity_of(info)
+    return record.model_copy(
+        update={
+            "identity": current,
+            "size_bytes": current[2],
+            "sha256": None,
+            "page_count": None,
+            "error_code": None,
+        }
+    )
+
+
 def changed_in_place(directory: int, name: str, record: PromoteReceipt) -> tuple | None:
     """The receipt's own single-link inode whose bytes changed after inspection, if present."""
     try:

@@ -21,6 +21,7 @@ from iceshelf_capture.promote_recovery import (
     changed_in_place,
     matches_source,
     publication_residue,
+    unproven,
 )
 from iceshelf_capture.publication import canonical_json
 from iceshelf_capture.resume import fault_point
@@ -166,13 +167,18 @@ class Handover:
         target = quarantine_target_name(record.id, name)
         self._rename(name, target, self.staging if source is None else source, self.quarantine)
         fault_point("promote-after-quarantine-move")
-        moved = identity_of(os.stat(target, dir_fd=self.quarantine, follow_symlinks=False))
-        # Rename changes ctime, but not dev, inode, size, or mtime.
-        if moved[:4] != identity[:4]:
+        info = os.stat(target, dir_fd=self.quarantine, follow_symlinks=False)
+        moved = identity_of(info)
+        # Rename changes ctime, but not dev, inode, size, or mtime. A changed entry that is
+        # not a regular file cannot be the inspected file changed in place, even on the freed
+        # inode number that ext4 hands to the next new entry at once.
+        changed = moved[:4] != identity[:4]
+        replaced = moved[:2] != identity[:2] or (changed and not stat.S_ISREG(info.st_mode))
+        if changed:
             # Only restore a replacement inode. An in-place writer still targets
             # the quarantined file, so its old completion evidence is unsafe.
             if (
-                moved[:2] != identity[:2]
+                replaced
                 and fresh
                 and self.restore is not None
                 and self.restore(name, target, moved)
@@ -225,16 +231,22 @@ class Handover:
         try:
             self._rename(name, name, self.staging, target)
             moved = os.stat(name, dir_fd=target, follow_symlinks=False)
-            # Rename changes ctime, so compare the inode and hash, not the old ctime.
+            # Rename changes ctime, so compare the inode and hash, not the old ctime. Only a
+            # regular file is hashed: ext4 can give a swapped-in symlink the inspected file's
+            # freed inode number, and opening it without following links raises ELOOP (#9).
+            regular = stat.S_ISREG(moved.st_mode)
             try:
-                stable = identity_of(moved)[:2] == record.identity[:2] and hash_file(
-                    name, dir_fd=target, limit=record.size_bytes
-                ) == (record.sha256, record.size_bytes)
+                stable = (
+                    regular
+                    and identity_of(moved)[:2] == record.identity[:2]
+                    and hash_file(name, dir_fd=target, limit=record.size_bytes)
+                    == (record.sha256, record.size_bytes)
+                )
             except CaptureError:
                 stable = False
             if not stable:
                 self._rename(name, name, target, self.staging)
-                # The receipt describes the bytes actually quarantined, not the inspected ones.
+                # The receipt describes the entry actually rolled back, not the inspected bytes.
                 current = identity_of(moved)
                 record = record.model_copy(
                     update={
@@ -244,7 +256,20 @@ class Handover:
                         "page_count": None,
                     }
                 )
-                result = self.quarantine_file(name, current, "unstable", record=record)
+                if regular:
+                    result = self.quarantine_file(name, current, "unstable", record=record)
+                else:
+                    # Like any non-regular entry in staging, it stays there and the next round
+                    # blocks it; only a crash before this rollback lets recovery quarantine it.
+                    result = self.receipt(
+                        record.model_copy(
+                            update={
+                                "state": "quarantined",
+                                "reason": "unstable",
+                                "stayed_in_staging": True,
+                            }
+                        )
+                    )
                 os.rmdir(hidden, dir_fd=self.spool)
                 fsync_directory(self.spool)
                 return result
@@ -368,11 +393,15 @@ class Handover:
                         record.model_copy(update={"state": "promoted", "location": final})
                     )
                 if listing == {record.staging_name}:
+                    # The hand-over hashes the moved file before it writes the manifest, so
+                    # inode number, size and mtime prove nothing yet: ext4 can give a new
+                    # entry the freed number (#9).
+                    found = unproven(target, record)
                     result = self.quarantine_file(
                         record.staging_name,
-                        record.identity,
-                        "interrupted",
-                        record=record,
+                        (found or record).identity,
+                        "interrupted" if found is None else "unstable",
+                        record=found or record,
                         source=target,
                     )
                 elif not listing:
@@ -446,8 +475,13 @@ class Handover:
         if read_json(target, "intake.json") != canonical_json(self.manifest(record)) + b"\n":
             raise CaptureError("Promotion manifest differs from its receipt.")
         info = os.stat(record.staging_name, dir_fd=target, follow_symlinks=False)
-        if identity_of(info)[:2] != record.identity[:2] or hash_file(
-            record.staging_name, dir_fd=target, limit=record.size_bytes
-        ) != (record.sha256, record.size_bytes):
+        # Only a regular file is hashed: ext4 can give a symlink the inspected file's freed
+        # inode number, and opening it without following links raises ELOOP (#9).
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or identity_of(info)[:2] != record.identity[:2]
+            or hash_file(record.staging_name, dir_fd=target, limit=record.size_bytes)
+            != (record.sha256, record.size_bytes)
+        ):
             raise CaptureError("Interrupted promotion differs from inspected bytes.")
         fsync_directory(target)

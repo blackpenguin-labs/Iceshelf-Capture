@@ -163,4 +163,40 @@ count is the VM's CPU count, at most 4. The condition on `isolation-container` (
 because its cause, hosted runners that did not start for the archive, does not hold here: the
 job runs on every push and pull request again, so each pull request carries the container
 evidence for the AppArmor and seccomp profiles. While the repository is private, every run
-counts against the organization's included Actions minutes.
+counts against the organization's included Actions minutes. Measured on the first hosted run
+(47848093274): the VM has 2 CPUs and runs 2 workers, provisioning takes about 15 seconds, the
+strict suite 26:45 for 3739 tests, and each `isolation-container` leg about a minute. The
+timeouts are 45 minutes for `core`, 5 for `isolation-preflight`, and 10 for
+`isolation-container`.
+
+Amendment (2026-12-07, #11, documentation-only changes): this supersedes the statements that
+`isolation-preflight` reports on every change (amendment of 2026-11-10) and that `fast` is not a
+required check (amendment of 2026-11-10, `fast`). A change counts as documentation-only when
+every changed path is under `docs/` or `openwiki/`, is `AGENTS.md`, `CLAUDE.md`,
+`CONTRIBUTING.md`, or `SECURITY.md` in the repository root, or is an issue or pull request
+template under `.github/` (owner decision 2026-12-07). `README.md` stays code, because it is the
+package's readme and becomes wheel metadata; so does the rest of `.github/`. For such a change,
+`isolation-preflight` and `isolation-container` are skipped like `core`: both need `scope` and
+carry its condition, so a failed `scope` job still runs them, and a job skipped by its condition
+reports success to a required check. A documentation-only change changes neither the sandbox,
+its profiles, nor any code a worker runs, so it needs no isolation evidence. `fast` becomes a
+required check (owner decision 2026-12-07). It holds every contract test that reads a
+documentation file (`tests/test_consumer_contract.py`, `tests/test_error_catalogue.py`,
+`tests/test_license_inventory.py`, `tests/test_readiness_contract.py`), so a documentation-only
+change cannot break them while `core` is skipped; `tests/test_ci_workflow.py` fails for a test
+file that joins a path under `docs/` and is missing from that list. The required checks of the
+ruleset on `main` are `scope`, `fast`, `core`, `isolation-preflight`, and `docs` (#8).
+
+Amendment (2026-12-08, secret scan): `.github/workflows/secrets.yml` adds the job `secrets`,
+which reports as `Secret scan (gitleaks)` and runs on `ubuntu-24.04` like every other job. It
+scans the whole history with gitleaks and the rules in `.gitleaks.toml`, runs on every change,
+documentation included, and becomes the sixth required check of the ruleset on `main`.
+
+Amendment (2026-12-08, agent labels): `.github/workflows/agent-labels.yml` calls the
+organization's reusable workflow `agent-labels` from `blackpenguin-labs/.github`, pinned to a
+commit because that repository has no release tags. It runs only on issue events, on a
+GitHub-hosted runner, checks out nothing, and holds only `issues: write`: it sets the
+`harness:*`, `effort:*`, and `host:*` labels from the agent assignment section that every issue
+form now ends with. It is no pull request check and not part of the ruleset on `main`.
+`tests/test_ci_workflow.py` exempts such callers from the action and checkout rules and checks
+their pin instead.

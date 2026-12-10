@@ -59,8 +59,9 @@ every test that reads a documentation file. It waits for no other job and runs o
 change.
 
 A documentation-only change skips `core`, `isolation-preflight`, and `isolation-container`; a
-job skipped by its condition reports success to a required check. Documentation means
-`docs/`, `openwiki/`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `CONTRIBUTING.md`, `SECURITY.md`,
+job skipped by its condition reports success to a required check. `scope`, `fast`, and `docs`
+run for such a change, as does the separate secret scan. Documentation means
+`docs/`, `openwiki/`, `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `SECURITY.md`,
 `.github/ISSUE_TEMPLATE/`, and `.github/pull_request_template.md`. `README.md` is the package's
 readme and becomes wheel metadata, so a change to it runs every job, as does a change to any
 other path, an unknown base, or a failed `scope` job. A new test that reads a documentation file

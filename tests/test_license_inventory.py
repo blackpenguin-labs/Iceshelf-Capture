@@ -254,6 +254,18 @@ def test_locked_runtime_closure_matches_inventory_exactly():
         assert excluded not in closure
 
 
+@pytest.mark.parametrize("replacement", ["", "| `pikepdf` | `0.0.0` | synthetic drift |"])
+def test_edited_runtime_inventory_fails_the_fast_contract(replacement):
+    """A docs-only edit that drops a package or changes its version must fail fast."""
+    inventory = INVENTORY_FILE.read_text(encoding="utf-8")
+    changed, count = re.subn(
+        r"^\| `pikepdf` \|.*$", replacement, inventory, count=1, flags=re.MULTILINE
+    )
+    assert count == 1
+    with pytest.raises(AssertionError, match="pikepdf"):
+        assert_runtime_inventory_covers_lock(_load_lock(), changed)
+
+
 def test_optional_mail_extra_closure_matches_inventory():
     lock = _load_lock()
     inventory = INVENTORY_FILE.read_text(encoding="utf-8")

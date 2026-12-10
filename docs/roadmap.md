@@ -27,6 +27,7 @@ only; it is not a status board.
 | Embedding | Supported imports and commands, stable error codes, readiness checks, a neutral example host | [Consumer contract](consumer-contract.md) |
 | PDF scope | Support matrix of kept, removed, and rejected features; no PDF/A output | [PDF support matrix](pdf-support.md) |
 | Operation | Runtime compatibility matrix, storage inventory, rollout and rollback runbook | [Compatibility](compatibility.md), [storage lifecycle](storage-lifecycle.md), [rollout](rollout.md) |
+| CI maintenance | Documentation scope skips backend jobs; `fast` checks documentation contracts, including license inventory drift | [Contributing](../CONTRIBUTING.md#pull-requests-and-validation), [ADR 0002](decisions/0002-native-work-isolation.md) |
 
 ## Acceptance of the application-independent target
 

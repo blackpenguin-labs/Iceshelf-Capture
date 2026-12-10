@@ -22,7 +22,12 @@ def test_license_is_the_apache_2_text_with_the_holder_filled_in():
     )
     assert "END OF TERMS AND CONDITIONS" in text
     assert "[yyyy] [name of copyright owner]" not in text
-    assert re.search(r"^   Copyright \d{4} \S.*$", text, re.MULTILINE)
+    assert re.search(r"^   Copyright \d{4} plagor44-ux$", text, re.MULTILINE)
+
+
+def test_notice_names_the_same_copyright_holder_as_license():
+    notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
+    assert re.search(r"^Copyright \d{4} plagor44-ux$", notice, re.MULTILINE)
 
 
 def test_every_repository_path_named_in_notice_exists():

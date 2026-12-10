@@ -66,3 +66,5 @@ No external provider receives documents or derived content
 ([ADR 0004](decisions/0004-pilot-operating-profile.md)). Paper destruction or compliance
 assertions do not follow from this software. This roadmap authorizes no deployment, package
 publication, infrastructure, or destructive cleanup.
+
+<!-- Documentation-only CI acceptance probe. Do not merge. -->

@@ -200,3 +200,13 @@ GitHub-hosted runner, checks out nothing, and holds only `issues: write`: it set
 form now ends with. It is no pull request check and not part of the ruleset on `main`.
 `tests/test_ci_workflow.py` exempts such callers from the action and checkout rules and checks
 their pin instead.
+
+Amendment (2026-12-10, SPCAP-3, documentation scope): the documentation-only allowlist is
+exactly `docs/**`, `openwiki/**`, `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `SECURITY.md`,
+`.github/ISSUE_TEMPLATE/**`, and `.github/pull_request_template.md`. `GEMINI.md`, like any
+unlisted path, runs the backend jobs. This clarifies the documentation-only amendment of
+2026-12-07; its conditions and required-check set remain unchanged. `scope`, `fast`, and
+`docs` run for documentation-only changes, alongside the separate secret scan. The license
+inventory contract in `fast` includes negative cases for a documentation edit that removes a
+runtime package or changes its documented version. Hosted run and job IDs remain acceptance
+evidence to collect in the pull request; this amendment does not configure repository rules.

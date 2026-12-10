@@ -102,18 +102,23 @@ def hash_file(name: str | Path, *, dir_fd: int | None = None, limit: int) -> tup
         name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd
     )
     try:
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-            raise CaptureError("Expected a regular file.")
-        digest = hashlib.sha256()
-        total = 0
-        while chunk := os.read(descriptor, 1024 * 1024):
-            total += len(chunk)
-            if total > limit:
-                raise CaptureError("A file exceeds its size limit.")
-            digest.update(chunk)
-        return digest.hexdigest(), total
+        return hash_descriptor(descriptor, limit=limit)
     finally:
         os.close(descriptor)
+
+
+def hash_descriptor(descriptor: int, *, limit: int) -> tuple[str, int]:
+    """Bounded streaming SHA-256 of an open regular file, from its current offset."""
+    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        raise CaptureError("Expected a regular file.")
+    digest = hashlib.sha256()
+    total = 0
+    while chunk := os.read(descriptor, 1024 * 1024):
+        total += len(chunk)
+        if total > limit:
+            raise CaptureError("A file exceeds its size limit.")
+        digest.update(chunk)
+    return digest.hexdigest(), total
 
 
 def utc_now() -> datetime:

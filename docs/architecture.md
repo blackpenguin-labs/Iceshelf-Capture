@@ -1200,9 +1200,14 @@ producer that renames complete batch directories in.
   original. The inspected inode found there with other bytes (it changed after the
   inspection, for example during the `unstable` path) is recorded as `unstable` with its current
   identity and no hash. Recovery recognizes the inspected inode by `(dev, inode)` and states a
-  location for the inspected bytes only with a regular file that holds them (#9). In
-  `scan-<id>` or a hidden directory with its manifest, anything else stops recovery for an
-  operator. In a hidden directory without a manifest, anything but a single-link regular file
+  location for the inspected bytes only with a regular file that holds them (#9). It takes the
+  identity and the bytes from one open file and checks afterwards that the batch name still
+  refers to it, so a file replaced during recovery, even with the same bytes, is not recorded as
+  `promoted`. In `scan-<id>` or a hidden directory with its manifest, anything else stops
+  recovery for an operator, as does a batch directory or `intake.json` that is a symlink; the
+  stop names the receipt (below). An unrecorded quarantine entry that is not a regular file,
+  including a symlink, stops recovery with an error that ends with
+  `Quarantine entry: quarantine/<name>.`. In a hidden directory without a manifest, anything but a single-link regular file
   with those bytes is quarantined as `unstable` with its own identity and no hash, even with the
   receipt's inode number, size, and mtime. Known limit (#9): ext4 can give a new regular file
   the inspected number once the inspected inode is gone, for example after a delivered batch

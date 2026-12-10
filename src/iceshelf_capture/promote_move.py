@@ -17,9 +17,12 @@ from iceshelf_capture.intake_spool import display_name, list_directory
 from iceshelf_capture.intake_store import fsync_directory, hash_file
 from iceshelf_capture.models_promote import PromoteReceipt, QuarantineReason
 from iceshelf_capture.promote_recovery import (
+    DIFFERS,
     acknowledged_batch,
     changed_in_place,
+    holds_inspected_bytes,
     matches_source,
+    open_entry,
     publication_residue,
     unproven,
 )
@@ -72,10 +75,11 @@ def publish(directory: int, name: str, value: dict) -> None:
 
 
 def read_json(directory: int, name: str) -> bytes:
-    descriptor = os.open(name, READ_FLAGS, dir_fd=directory)
+    message = "Promotion metadata must be regular files."
+    descriptor = open_entry(directory, name, READ_FLAGS, message)
     with os.fdopen(descriptor, "rb") as stream:
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-            raise CaptureError("Promotion metadata must be regular files.")
+            raise CaptureError(message)
         data = stream.read(1024 * 1024 + 1)
     if len(data) > 1024 * 1024:
         raise CaptureError("Promotion metadata exceeds its size limit.")
@@ -323,7 +327,14 @@ class Handover:
             identifier, original = match.groups()
             if exists(self.receipts, identifier + ".quarantined.json"):
                 continue
-            identity, digest = self._quarantine_snapshot(name)
+            try:
+                identity, digest = self._quarantine_snapshot(name)
+            except CaptureError as error:
+                if type(error) is not CaptureError:
+                    raise
+                # The stop names the entry that an operator has to resolve.
+                entry = "quarantine/" + display_name(name)
+                raise CaptureError(f"{error} Quarantine entry: {entry}.") from None
             results.append(
                 self.receipt(
                     PromoteReceipt(
@@ -342,11 +353,12 @@ class Handover:
         return results
 
     def _quarantine_snapshot(self, name: str):
-        descriptor = os.open(name, READ_FLAGS, dir_fd=self.quarantine)
+        message = "An unrecorded quarantine entry must be a regular file."
+        descriptor = open_entry(self.quarantine, name, READ_FLAGS, message)
         try:
             info = os.fstat(descriptor)
             if not stat.S_ISREG(info.st_mode):
-                raise CaptureError("An unrecorded quarantine entry must be a regular file.")
+                raise CaptureError(message)
             identity = identity_of(info)
             digest, total = hashlib.sha256(), 0
             # Bound to the initial file size, including scans quarantined as too_large.
@@ -374,8 +386,9 @@ class Handover:
 
     def _recover(self, record: PromoteReceipt) -> PromoteReceipt:
         hidden, final = ".spcap-promote-" + record.id, "scan-" + record.id
+        batch = "An interrupted promotion batch must be a directory."
         if exists(self.spool, final):
-            target = os.open(final, DIR_FLAGS, dir_fd=self.spool)
+            target = open_entry(self.spool, final, DIR_FLAGS, batch)
             try:
                 self._complete(target, record)
             finally:
@@ -383,7 +396,7 @@ class Handover:
             fsync_directory(self.spool)
             return self.receipt(record.model_copy(update={"state": "promoted", "location": final}))
         if exists(self.spool, hidden):
-            target = os.open(hidden, DIR_FLAGS, dir_fd=self.spool)
+            target = open_entry(self.spool, hidden, DIR_FLAGS, batch)
             try:
                 listing = self._publication_residue(target, record)
                 if "intake.json" in listing:
@@ -474,14 +487,8 @@ class Handover:
             raise CaptureError("Incomplete promotion batch.")
         if read_json(target, "intake.json") != canonical_json(self.manifest(record)) + b"\n":
             raise CaptureError("Promotion manifest differs from its receipt.")
-        info = os.stat(record.staging_name, dir_fd=target, follow_symlinks=False)
-        # Only a regular file is hashed: ext4 can give a symlink the inspected file's freed
-        # inode number, and opening it without following links raises ELOOP (#9).
-        if (
-            not stat.S_ISREG(info.st_mode)
-            or identity_of(info)[:2] != record.identity[:2]
-            or hash_file(record.staging_name, dir_fd=target, limit=record.size_bytes)
-            != (record.sha256, record.size_bytes)
-        ):
-            raise CaptureError("Interrupted promotion differs from inspected bytes.")
+        # Only a regular file is hashed, and from the descriptor whose identity was checked:
+        # ext4 can give a symlink the inspected file's freed inode number (#9).
+        if not holds_inspected_bytes(target, record):
+            raise CaptureError(DIFFERS)
         fsync_directory(target)

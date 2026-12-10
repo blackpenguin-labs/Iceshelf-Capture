@@ -1,5 +1,6 @@
 """Receipt-bound evidence checks for interrupted scanner handover."""
 
+import errno
 import os
 import re
 import stat
@@ -7,13 +8,51 @@ from collections.abc import Callable
 
 from iceshelf_capture.errors import CaptureError
 from iceshelf_capture.intake_snapshot import identity_of
-from iceshelf_capture.intake_store import fsync_directory, hash_file
+from iceshelf_capture.intake_store import fsync_directory, hash_descriptor, hash_file
 from iceshelf_capture.models_intake import ACKNOWLEDGED_DIR, INTAKE_ID_PATTERN
 from iceshelf_capture.models_promote import PromoteReceipt
 from iceshelf_capture.publication import canonical_json
 
 _READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+# A symlink (ELOOP), a non-directory opened as one (ENOTDIR), or a socket (ENXIO).
+_WRONG_TYPE = {errno.ELOOP, errno.ENOTDIR, errno.ENXIO}
+DIFFERS = "Interrupted promotion differs from inspected bytes."
+
+
+def open_entry(directory: int, name: str, flags: int, message: str) -> int:
+    """Open without following links; an entry of the wrong type raises `message`, not OSError."""
+    try:
+        return os.open(name, flags, dir_fd=directory)
+    except OSError as error:
+        if error.errno in _WRONG_TYPE:
+            raise CaptureError(message) from None
+        raise
+
+
+def holds_inspected_bytes(target: int, record: PromoteReceipt) -> bool:
+    """Identity and bytes from one open file that still has the batch file's name (#9).
+
+    Two lookups by name let a writer replace the file between the identity check and the hash.
+    """
+    name = record.staging_name
+    descriptor = open_entry(target, name, _READ_FLAGS, DIFFERS)
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or identity_of(info)[:2] != record.identity[:2]:
+            return False
+        try:
+            hashed = hash_descriptor(descriptor, limit=record.size_bytes)
+            current = os.stat(name, dir_fd=target, follow_symlinks=False)
+        except (CaptureError, FileNotFoundError):
+            return False
+        return (
+            hashed == (record.sha256, record.size_bytes)
+            and identity_of(os.fstat(descriptor)) == identity_of(info)
+            and identity_of(current) == identity_of(info)
+        )
+    finally:
+        os.close(descriptor)
 
 
 def matches_source(directory: int, name: str, record: PromoteReceipt) -> bool:

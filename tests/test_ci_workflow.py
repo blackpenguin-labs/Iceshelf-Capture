@@ -117,6 +117,26 @@ def test_the_required_jobs_keep_their_names():
     }
 
 
+# A draft pull request runs no job (CI is expensive); ready_for_review starts the run. A job
+# skipped by its `if` reports success to a required check, so every job carries the condition,
+# and the gated jobs keep it in front of the scope rule: a skipped scope must not start them.
+NOT_A_DRAFT = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
+
+
+def test_every_workflow_skips_a_draft_pull_request_and_starts_on_ready_for_review():
+    for path in sorted(WORKFLOW.parent.glob("*.yml")):
+        if path.name == "agent-labels.yml":
+            continue
+        text = path.read_text()
+        assert "types: [opened, synchronize, reopened, ready_for_review]" in text, path.name
+        for name in job_names(path):
+            lines = text.splitlines()
+            start = lines.index(f"  {name}:")
+            end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("  ") and not lines[i].startswith("   ")), len(lines))
+            conditions = [line for line in lines[start:end] if line.startswith("    if:")]
+            assert conditions and NOT_A_DRAFT in conditions[0], f"{path.name}:{name} runs on a draft"
+
+
 @pytest.mark.parametrize("name", ["core", "isolation-preflight", "isolation-container"])
 def test_a_failed_scope_job_still_runs_the_gated_jobs(name):
     """#11: a skipped job reports success, so only a successful scope may skip one."""
@@ -124,7 +144,7 @@ def test_a_failed_scope_job_still_runs_the_gated_jobs(name):
     assert [line.strip() for line in body if line.startswith("    needs:")] == ["needs: scope"]
     conditions = [line.strip() for line in body if line.startswith("    if:")]
     assert conditions == [
-        "if: ${{ !cancelled() && (needs.scope.result != 'success' "
+        f"if: ${{{{ ({NOT_A_DRAFT}) && !cancelled() && (needs.scope.result != 'success' "
         "|| needs.scope.outputs.code == 'true') }}"
     ]
 
@@ -376,7 +396,7 @@ def fast_selection() -> list[str]:
 def test_the_fast_job_depends_on_no_other_job_and_keeps_its_own_group():
     body = job("fast")
     assert not any(line.startswith("    needs:") for line in body)
-    assert not any(line.startswith("    if:") for line in body)
+    assert [line.strip() for line in body if line.startswith("    if:")] == [f"if: {NOT_A_DRAFT}"]
     start = body.index("    concurrency:")
     group = body[start + 1].strip()
     assert group == "group: ci-fast-${{ github.event.pull_request.number || github.run_id }}"

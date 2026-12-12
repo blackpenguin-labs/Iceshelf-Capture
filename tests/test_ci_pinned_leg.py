@@ -1,4 +1,4 @@
-"""The lowest admitted pypdfium2 keeps a pinned fresh installation in core (#206)."""
+"""The lowest admitted pypdfium2 keeps a pinned fresh installation in core-checks (#206, #30)."""
 
 import json
 import os
@@ -22,14 +22,14 @@ def named(found: list[list[str]], name: str) -> int:
 
 
 def pinned_leg() -> list[str]:
-    found = steps("core")
+    found = steps("core-checks")
     step = found[named(found, PINNED_LEG)]
     assert "        shell: bash" in step
     return (command(step) or "").splitlines()
 
 
-def test_the_pinned_leg_follows_the_fresh_installations_in_core():
-    found = steps("core")
+def test_the_pinned_leg_follows_the_fresh_installations_in_core_checks():
+    found = steps("core-checks")
     assert named(found, PINNED_LEG) == named(found, FRESH) + 1
     assert named(found, PINNED_LEG) > position(found, lambda step: command(step) == "uv build")
 

@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from examples.make_sample import make_sample
+from tests import shard_selection
 from tests.escl_sim_types import TlsMaterial, make_tls_material
 from tests.prerequisite_helpers import require_tessdata, skip_or_fail
 
@@ -13,6 +14,21 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers", "tessdata: requires Tesseract language data and the glyphless font"
     )
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """#30: keep only this CI shard's tests when ICESHELF_CAPTURE_TEST_SHARD is set."""
+    value = os.environ.get(shard_selection.ENVIRONMENT)
+    if not value:
+        return
+    try:
+        index, total = shard_selection.parse(value)
+    except ValueError as error:
+        raise pytest.UsageError(str(error)) from None
+    kept, _ = shard_selection.split([item.nodeid for item in items], index, total)
+    keep = set(kept)
+    config.hook.pytest_deselected(items=[item for item in items if item.nodeid not in keep])
+    items[:] = [item for item in items if item.nodeid in keep]
 
 
 def pytest_runtest_setup(item: pytest.Item) -> None:

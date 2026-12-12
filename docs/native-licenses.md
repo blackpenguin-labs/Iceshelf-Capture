@@ -17,7 +17,7 @@ wheel (`iceshelf_capture-<version>-py3-none-any.whl`) built twice with pinned Ha
 `1.33.0` and `SOURCE_DATE_EPOCH` set to the commit timestamp, then byte-compared before
 publishing.
 
-Verified against the built wheel (`iceshelf_capture-0.2.0a1-py3-none-any.whl`):
+Verified against the built wheel (`iceshelf_capture-0.2.0a2-py3-none-any.whl`):
 
 - **Included in the handover wheel:** only `iceshelf_capture/*.py` and
   `iceshelf_capture-<version>.dist-info/` (`METADATA`, `WHEEL`, `entry_points.txt`,

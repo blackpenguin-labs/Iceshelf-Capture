@@ -3,7 +3,9 @@ name: Core and CLI
 on:
   push:
     branches: [main]
+  # Draft pull requests run no job (CI is expensive); ready_for_review starts the run.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   # Manual runs repeat every job, for example on main.
   workflow_dispatch:
 
@@ -12,6 +14,7 @@ permissions:
 
 jobs:
   scope:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     # #98, #11: a change that only touches documentation skips core, isolation-preflight, and
     # isolation-container. Documentation is docs/**, openwiki/**, AGENTS.md, CLAUDE.md,
     # CONTRIBUTING.md, SECURITY.md, .github/ISSUE_TEMPLATE/**, and
@@ -43,6 +46,7 @@ jobs:
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
 
   fast:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     # A required check (#11): lint, workflow syntax, and a short list of contract tests that
     # need no sandbox, no OCR data, and no model. It holds every contract test that reads a
     # documentation file, so a documentation-only change, where core is skipped, cannot break
@@ -88,7 +92,7 @@ jobs:
     needs: scope
     # Run core unless scope succeeded and found a documentation-only change: a failed scope job
     # must not turn into a skipped, and therefore green, core check.
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
     # A GitHub-hosted Ubuntu 24.04 VM of its own (ADR 0002, amendment 2026-12-07). The job
     # installs bubblewrap, libseccomp, and Tesseract deu/eng/osd itself. Each job gets a fresh
     # VM, so no core job waits for another one and no queue is needed.
@@ -246,7 +250,7 @@ jobs:
     # failed scope job still runs it. Measured 2026-12-07: 19 s, of which provisioning takes
     # 13 s.
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -268,7 +272,7 @@ jobs:
     # every push and pull request again, except a documentation-only change (#11), with the
     # same condition as core. Measured 2026-12-07: about one minute per leg.
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:

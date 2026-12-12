@@ -1,6 +1,6 @@
 # Producer conformance and eSCL profile matrix
 
-Status: current for implemented behavior (`iceshelf-capture` 0.2.0a1); target behavior for
+Status: current for implemented behavior (`iceshelf-capture` 0.2.0a2); target behavior for
 future multi-device support is marked separately in each section.
 
 This reference separates **producer interoperability** (how scanners and delivery adapters hand

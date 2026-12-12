@@ -1,6 +1,6 @@
 # Capture rollout and rollback runbook
 
-Status: current, for package `0.2.0a1`.
+Status: current, for package `0.2.0a2`.
 This runbook covers the Capture-owned side of rolling out a new wheel into a host application,
 rolling back to the previous wheel, recording a Capture release, and pointing operators to known
 limits and the human review path.
@@ -41,6 +41,15 @@ them back: `.spcap-readiness-<random>` in the directories passed to `readiness` 
 staging, spool, and quarantine directories is now `.iceshelf-capture-promote-check-<hex>`. A
 host that deletes such leftovers by name matches both prefixes while wheels on both sides of the
 rename have run.
+
+`0.2.0a2` keeps every name and schema of `0.2.0a1` and changes only the scanner hand-over of the
+promoter: a non-regular entry that the hand-over finds, also one on a reused inode number, goes
+back to staging instead of stopping the promoter (#1, #9); recovery hashes only regular files and checks the bytes of an
+interrupted hand-over that has no manifest yet (#9); and interrupted promotion recovery stops on
+invalid recovery entries and verifies file identity and contents before it writes a terminal
+receipt (#16, #22). A host that crosses from `0.2.0a1` needs no adapter change. The promotion
+receipt stays `promote-receipt/2`, so the [rollback matrix](#compatibility-matrix-after-reinstalling-an-older-wheel)
+row for the promoter applies unchanged.
 
 ### Before building the handover wheel
 
@@ -305,7 +314,7 @@ release_record:
   capture:
     repository: "blackpenguin-labs/iceshelf-capture"
     source_commit: "<40-char merged main SHA>"
-    package_version: "<pyproject.toml / iceshelf_capture.__version__, e.g. 0.2.0a1>"
+    package_version: "<pyproject.toml / iceshelf_capture.__version__, e.g. 0.2.0a2>"
     handover_wheel:
       file_name: "iceshelf_capture-<version>-py3-none-any.whl"
       sha256: "<sha256 from scripts/build-handoff-wheel.sh>"

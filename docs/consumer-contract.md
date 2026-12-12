@@ -337,7 +337,7 @@ empty:
 {
   "schema_version": "readiness/1",
   "status": "not_ready",
-  "package_version": "0.2.0a1",
+  "package_version": "0.2.0a2",
   "checks": [
     {"check": "isolation", "target": null, "status": "failed", "reason": "isolation_unavailable"},
     {"check": "pdfium", "target": null, "status": "skipped", "reason": "no_worker_result"},

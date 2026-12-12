@@ -12,8 +12,9 @@ permissions:
 
 jobs:
   scope:
-    # #98, #11: a change that only touches documentation skips core, isolation-preflight, and
-    # isolation-container. Documentation is docs/**, openwiki/**, AGENTS.md, CLAUDE.md,
+    # #98, #11, #30: a change that only touches documentation skips core-tests, core-checks,
+    # isolation-preflight, and isolation-container; core then passes on their skip.
+    # Documentation is docs/**, openwiki/**, AGENTS.md, CLAUDE.md,
     # CONTRIBUTING.md, SECURITY.md, .github/ISSUE_TEMPLATE/**, and
     # .github/pull_request_template.md. README.md is the package's readme and becomes wheel
     # metadata, so it stays code, like the rest of .github/. The Docs workflow and fast still
@@ -45,11 +46,11 @@ jobs:
   fast:
     # A required check (#11): lint, workflow syntax, and a short list of contract tests that
     # need no sandbox, no OCR data, and no model. It holds every contract test that reads a
-    # documentation file, so a documentation-only change, where core is skipped, cannot break
-    # them unnoticed. core keeps the strict suite, OCR, and the wheel smokes, these tests
-    # included, and stays the evidence for a code change.
+    # documentation file, so a documentation-only change, where the strict suite is skipped,
+    # cannot break them unnoticed. core-tests and core-checks (#30) keep the strict suite, OCR,
+    # and the wheel smokes, these tests included, and stay the evidence for a code change.
     # It does not wait for scope and installs nothing beyond uv, so it runs on every change and
-    # reports while core provisions its runner and runs the strict suite.
+    # reports while the strict shards provision their runners and run.
     # A newer push to the same pull request cancels the older run of this job only. Push runs
     # get a group of their own and are never cancelled.
     runs-on: ubuntu-24.04
@@ -84,20 +85,66 @@ jobs:
           tests/test_readiness_contract.py
           tests/test_worker_protocol.py::test_strict_request
 
-  core:
+  core-tests:
     needs: scope
-    # Run core unless scope succeeded and found a documentation-only change: a failed scope job
-    # must not turn into a skipped, and therefore green, core check.
+    # #30: the strict suite in four parallel jobs, each on a GitHub-hosted Ubuntu 24.04 VM of its
+    # own (ADR 0002, amendment 2026-12-07). Each job provisions and probes its runner, then runs
+    # the tests that tests/shard_selection.py assigns to its shard; shards 1/4 to 4/4 together
+    # hold every collected test exactly once. Measured before the split: 868 s for the whole
+    # suite on one 4-vCPU VM (run 48978444623, job 150645341478).
+    # Like core before #30, run unless scope succeeded and found a documentation-only change.
     if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
-    # A GitHub-hosted Ubuntu 24.04 VM of its own (ADR 0002, amendment 2026-12-07). The job
-    # installs bubblewrap, libseccomp, and Tesseract deu/eng/osd itself. Each job gets a fresh
-    # VM, so no core job waits for another one and no queue is needed.
     runs-on: ubuntu-24.04
-    # Measured 2026-12-07 on the first hosted run (47848093274, job 146729269626): the VM has
-    # 2 CPUs, provisioning takes 15 s, and the strict suite 26:45 with 2 workers (3739 tests).
-    # The steps after pytest took 39 s on the archive's 4-CPU runner, so a green job takes
-    # about 30 minutes; 45 leaves half again for a slower VM.
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      # Every shard reports its own failures; one red shard does not cancel the others.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      # ADR 0002: the suite runs through strict workers; strict tests fail rather than skip.
+      # Missing Tesseract data fails the marked OCR tests under CI=true (#110).
+      ICESHELF_CAPTURE_TEST_ISOLATION: strict
+      ICESHELF_CAPTURE_TEST_SHARD: ${{ matrix.shard }}/4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Provision isolation prerequisites and Tesseract on this runner
+        # ADR 0002: bubblewrap, libseccomp, Tesseract deu/eng/osd, and an AppArmor profile that
+        # grants user namespaces to /usr/bin/bwrap only. Ubuntu 24.04 keeps
+        # kernel.apparmor_restrict_unprivileged_userns=1 for every other program.
+        run: scripts/ci-install-isolation.sh
+      - name: Probe isolation prerequisites on this runner
+        # ADR 0002: every job runs on a VM of its own, so the separate isolation-preflight job
+        # says nothing about this one. The strict suite therefore probes its own runner right
+        # after provisioning, before uv, Python, or any dependency is installed. A failed probe
+        # fails the job here; no later step has an `if`, so none of them starts.
+        run: scripts/isolation-preflight.sh
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.23"
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Tests (strict, parallel, one shard)
+        shell: bash
+        # #98: one xdist worker per CPU of the runner VM, at most 4: each worker starts
+        # bubblewrap sandboxes and may decode under a 512 MiB address-space limit. Plain local
+        # `pytest` stays sequential and unsharded.
+        run: |
+          workers=$(nproc)
+          workers=$(( workers < 1 ? 1 : workers > 4 ? 4 : workers ))
+          echo "xdist workers: $workers, shard: $ICESHELF_CAPTURE_TEST_SHARD"
+          uv run --no-sync pytest -n "$workers"
+
+  core-checks:
+    needs: scope
+    # #30: everything core ran besides the strict suite, beside the shards on a VM of its own:
+    # the file size limit, lint, the OCR evaluation, and the wheel outside the source tree on
+    # the supported Pythons and the pinned pypdfium2 leg.
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     env:
       # ADR 0002: the suite runs through strict workers; strict tests fail rather than skip.
       # Missing Tesseract data fails the marked OCR tests under CI=true (#110).
@@ -134,16 +181,6 @@ jobs:
           if [ -n "$over" ]; then echo "Python files over 500 lines:"; printf '%s' "$over"; exit 1; fi
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync ruff format --check .
-      - name: Tests (strict, parallel)
-        shell: bash
-        # #98: one xdist worker per CPU of the runner VM, at most 4: each worker starts
-        # bubblewrap sandboxes and may decode under a 512 MiB address-space limit. Plain local
-        # `pytest` stays sequential.
-        run: |
-          workers=$(nproc)
-          workers=$(( workers < 1 ? 1 : workers > 4 ? 4 : workers ))
-          echo "xdist workers: $workers"
-          uv run --no-sync pytest -n "$workers"
       - run: uv run --no-sync python -m corpus.eval_ocr
       - run: uv build
       - name: Install wheel and run CLI outside source tree
@@ -238,13 +275,38 @@ jobs:
           "$env/bin/python" "$GITHUB_WORKSPACE/examples/error_report_smoke.py" sample.pdf \
             errors-5.14.0 | tee errors-5.14.0.json
 
+  core:
+    # The required check (#30). It runs no code of its own: it passes only when every strict
+    # shard and core-checks succeeded, or when scope succeeded and found a documentation-only
+    # change and both were skipped by their `if`. A failed, cancelled, or unexpectedly skipped
+    # job fails core, and so does a failed scope job. always() keeps core from being skipped,
+    # since a skipped job would report success to the required check.
+    needs: [scope, core-tests, core-checks]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every strict shard and core-checks succeeded, or the change is documentation only
+        shell: bash
+        env:
+          SCOPE: ${{ needs.scope.result }}
+          CODE: ${{ needs.scope.outputs.code }}
+          TESTS: ${{ needs.core-tests.result }}
+          CHECKS: ${{ needs.core-checks.result }}
+        run: |
+          echo "scope=$SCOPE code=$CODE core-tests=$TESTS core-checks=$CHECKS"
+          if [ "$SCOPE" = success ] && [ "$CODE" = false ]; then
+            [ "$TESTS" = skipped ] && [ "$CHECKS" = skipped ] && exit 0
+          fi
+          [ "$SCOPE" = success ] && [ "$TESTS" = success ] && [ "$CHECKS" = success ]
+
   isolation-preflight:
     # ADR 0002: provision and verify the strict-isolation prerequisites of a GitHub-hosted
-    # Ubuntu 24.04 runner as a check of its own. This job and core run on different VMs, so
-    # core provisions and probes its own runner with the same two scripts before it installs
-    # anything else. #11: like core, it is skipped for a documentation-only change, and a
-    # failed scope job still runs it. Measured 2026-12-07: 19 s, of which provisioning takes
-    # 13 s.
+    # Ubuntu 24.04 runner as a check of its own. This job and the strict jobs run on different
+    # VMs, so core-tests and core-checks provision and probe their own runners with the same two
+    # scripts before they install anything else. #11: like them, it is skipped for a
+    # documentation-only change, and a failed scope job still runs it. Measured 2026-12-07:
+    # 19 s, of which provisioning takes 13 s.
     needs: scope
     if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
     runs-on: ubuntu-24.04
@@ -266,7 +328,7 @@ jobs:
     # #92 made the job conditional while hosted runners did not start for the archive (account
     # billing). With every job on hosted runners (ADR 0002, amendment 2026-12-07) it runs on
     # every push and pull request again, except a documentation-only change (#11), with the
-    # same condition as core. Measured 2026-12-07: about one minute per leg.
+    # same condition as core-tests. Measured 2026-12-07: about one minute per leg.
     needs: scope
     if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
     runs-on: ubuntu-24.04

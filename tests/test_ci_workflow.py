@@ -32,9 +32,15 @@ HOSTED = "ubuntu-24.04"
 # --- the strict suite is bound to a probe of its own runner ---------------------------------
 
 
-def test_core_probes_its_own_runner_after_provisioning_and_before_uv():
+# #30: the strict suite runs in the core-tests shards and core-checks runs the wheel smokes;
+# both are what core was before, so both keep its probe rules.
+STRICT_JOBS = ("core-tests", "core-checks")
+
+
+@pytest.mark.parametrize("name", STRICT_JOBS)
+def test_core_probes_its_own_runner_after_provisioning_and_before_uv(name):
     """Checkout, provisioning, probe: nothing from uv, Python, or the lock runs before the probe."""
-    found = steps("core")
+    found = steps(name)
     provision = position(found, lambda step: command(step) == PROVISION)
     probe = position(found, lambda step: command(step) == PREFLIGHT)
     assert (provision, probe) == (1, 2) and any("actions/checkout@" in line for line in found[0])
@@ -46,9 +52,10 @@ def test_core_probes_its_own_runner_after_provisioning_and_before_uv():
     assert uses_uv and min(uses_uv) > probe
 
 
-def test_no_core_step_runs_after_a_failed_probe():
+@pytest.mark.parametrize("name", STRICT_JOBS)
+def test_no_core_step_runs_after_a_failed_probe(name):
     """Without ``if`` or ``continue-on-error`` a failed step ends the job's remaining steps."""
-    for step in steps("core"):
+    for step in steps(name):
         assert not has_key(step, "if"), step[0]
         assert not has_key(step, "continue-on-error"), step[0]
 
@@ -111,13 +118,15 @@ def test_the_required_jobs_keep_their_names():
     assert job_names(WORKFLOW) == {
         "scope",
         "fast",
+        "core-tests",
+        "core-checks",
         "core",
         "isolation-preflight",
         "isolation-container",
     }
 
 
-@pytest.mark.parametrize("name", ["core", "isolation-preflight", "isolation-container"])
+@pytest.mark.parametrize("name", [*STRICT_JOBS, "isolation-preflight", "isolation-container"])
 def test_a_failed_scope_job_still_runs_the_gated_jobs(name):
     """#11: a skipped job reports success, so only a successful scope may skip one."""
     body = job(name)
@@ -129,9 +138,10 @@ def test_a_failed_scope_job_still_runs_the_gated_jobs(name):
     ]
 
 
-def test_core_runs_strict_on_a_vm_of_its_own_without_a_queue():
+@pytest.mark.parametrize("name", STRICT_JOBS)
+def test_core_runs_strict_on_a_vm_of_its_own_without_a_queue(name):
     """The shared-host queue of #83 is gone: every hosted job gets a fresh VM."""
-    body = job("core")
+    body = job(name)
     assert "    concurrency:" not in body
     assert "      ICESHELF_CAPTURE_TEST_ISOLATION: strict" in body
 

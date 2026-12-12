@@ -210,3 +210,17 @@ unlisted path, runs the backend jobs. This clarifies the documentation-only amen
 inventory contract in `fast` includes negative cases for a documentation edit that removes a
 runtime package or changes its documented version. Hosted run and job IDs remain acceptance
 evidence to collect in the pull request; this amendment does not configure repository rules.
+
+Amendment (2026-12-12, #30, strict suite in shards): the strict suite took 868 s of the 949 s of
+`core` (run 48978444623, job 150645341478), and every other job finished in under a minute. The
+matrix job `core-tests` now runs it in four shards, each on a GitHub-hosted VM of its own that
+provisions and probes its runner exactly as `core` did, with `ICESHELF_CAPTURE_TEST_SHARD=<n>/4`.
+`tests/shard_selection.py` assigns every collected test by the CRC-32 of its node ID, so the
+shards are disjoint and together hold the whole suite; an invalid value stops pytest with a
+usage error. The job `core-checks` runs the remaining steps of the former `core` beside them
+(file size limit, lint, OCR evaluation, wheel, fresh installations, pinned pypdfium2 leg). `core`
+keeps its name as the required check and runs no code: it passes only when `scope`, every shard,
+and `core-checks` succeeded, or when `scope` found a documentation-only change and both were
+skipped; any other result, a cancellation included, fails it. Strict isolation, the scope rule,
+and the required-check set of the ruleset on `main` are unchanged. The repository is public, so
+the additional hosted jobs cost no runner minutes.

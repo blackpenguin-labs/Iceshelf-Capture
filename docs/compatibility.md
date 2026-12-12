@@ -63,9 +63,10 @@ can run before Capture is installed and checks the host's isolation facilities.
 
 ## How the evidence is produced
 
-1. **CI, every functional change.** The `core` job runs the full suite through strict workers on
-   Python 3.12 with `uv.lock`.
-2. **CI, fresh installations.** The same job installs the built wheel with normal dependency
+1. **CI, every functional change.** The four `core-tests` jobs run the full suite through strict
+   workers on Python 3.12 with `uv.lock`, one shard each, and the required check `core` passes
+   only when all of them and `core-checks` succeeded (#30).
+2. **CI, fresh installations.** The job `core-checks` installs the built wheel with normal dependency
    resolution on Python 3.12 and 3.14, outside the source tree, and runs
    [examples/native_smoke.py](../examples/native_smoke.py) (inspect, ink, page image, OCR),
    [examples/neutral_consumer.py](../examples/neutral_consumer.py) (plan, apply, status, receipt,

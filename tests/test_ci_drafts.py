@@ -42,8 +42,13 @@ def test_a_draft_pull_request_runs_no_job_and_ready_for_review_starts_one(name):
 def test_the_secret_scan_still_runs_on_a_draft_pull_request():
     secrets = WORKFLOW.with_name("secrets.yml")
     assert first_conditions(secrets) == {"secrets": ""}
-    assert "  pull_request:" in secrets.read_text().splitlines()
-    assert PR_TYPES not in secrets.read_text().splitlines()
+    lines = secrets.read_text().splitlines()
+    after = lines[lines.index("  pull_request:") + 1]
+    # Without `types`, pull_request runs on opened, synchronize, and reopened; a `types` list
+    # must keep all three, so no push to a draft or a ready pull request goes unscanned.
+    if after.startswith("    types:"):
+        listed = {item.strip() for item in after.split("[", 1)[1].rstrip("]").split(",")}
+        assert {"opened", "synchronize", "reopened"} <= listed, after
 
 
 def test_dependabot_opens_its_grouped_pull_requests_monthly():

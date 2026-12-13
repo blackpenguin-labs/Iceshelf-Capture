@@ -5,13 +5,16 @@ name: Docs
 on:
   push:
     branches: [main]
+  # #26: a draft pull request runs no job; ready_for_review starts the check.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
 
 jobs:
   docs:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

@@ -3,7 +3,10 @@ name: Core and CLI
 on:
   push:
     branches: [main]
+  # #26: a draft pull request runs no job; ready_for_review starts the full run. Every job
+  # carries the draft condition, because a job skipped by its `if` reports success.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   # Manual runs repeat every job, for example on main.
   workflow_dispatch:
 
@@ -12,6 +15,7 @@ permissions:
 
 jobs:
   scope:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     # #98, #11, #30: a change that only touches documentation skips core-tests, core-checks,
     # isolation-preflight, and isolation-container; core then passes on their skip.
     # Documentation is docs/**, openwiki/**, AGENTS.md, CLAUDE.md,
@@ -44,6 +48,7 @@ jobs:
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
 
   fast:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     # A required check (#11): lint, workflow syntax, and a short list of contract tests that
     # need no sandbox, no OCR data, and no model. It holds every contract test that reads a
     # documentation file, so a documentation-only change, where the strict suite is skipped,
@@ -93,7 +98,7 @@ jobs:
     # hold every collected test exactly once. Measured before the split: 868 s for the whole
     # suite on one 4-vCPU VM (run 48978444623, job 150645341478).
     # Like core before #30, run unless scope succeeded and found a documentation-only change.
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -142,7 +147,7 @@ jobs:
     # #30: everything core ran besides the strict suite, beside the shards on a VM of its own:
     # the file size limit, lint, the OCR evaluation, and the wheel outside the source tree on
     # the supported Pythons and the pinned pypdfium2 leg.
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -282,7 +287,7 @@ jobs:
     # job fails core, and so does a failed scope job. always() keeps core from being skipped,
     # since a skipped job would report success to the required check.
     needs: [scope, core-tests, core-checks]
-    if: ${{ always() }}
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -308,7 +313,7 @@ jobs:
     # documentation-only change, and a failed scope job still runs it. Measured 2026-12-07:
     # 19 s, of which provisioning takes 13 s.
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -330,7 +335,7 @@ jobs:
     # every push and pull request again, except a documentation-only change (#11), with the
     # same condition as core-tests. Measured 2026-12-07: about one minute per leg.
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:

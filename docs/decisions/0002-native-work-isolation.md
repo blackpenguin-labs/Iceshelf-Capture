@@ -224,3 +224,14 @@ and `core-checks` succeeded, or when `scope` found a documentation-only change a
 skipped; any other result, a cancellation included, fails it. Strict isolation, the scope rule,
 and the required-check set of the ruleset on `main` are unchanged. The repository is public, so
 the additional hosted jobs cost no runner minutes.
+
+Amendment (2026-12-13, #26, draft pull requests): `ci.yml` and `docs.yml` run on the pull
+request types `opened`, `synchronize`, `reopened`, and `ready_for_review`, and every job of both
+carries the condition `github.event_name != 'pull_request' || !github.event.pull_request.draft`.
+A draft therefore runs no job of them; each job is skipped by its condition and reports success,
+and "Ready for review" starts the full run on the same head, whose newer results the required
+checks then read. The gated jobs keep the condition in front of the scope rule, so a skipped
+`scope` cannot start them, and `core` passes on a draft only because it is skipped too. The
+secret scan deliberately stays on drafts: a secret pushed to a draft of this public repository is
+public as well, and the scan takes under a minute. Pushes to `main`, manual runs, job names, and
+the required-check set are unchanged. Dependabot opens its grouped pull requests monthly.

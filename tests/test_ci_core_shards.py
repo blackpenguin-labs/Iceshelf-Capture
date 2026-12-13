@@ -44,10 +44,13 @@ def test_each_shard_runs_the_whole_selection_through_pytest_xdist():
     assert runs[0].strip().splitlines()[-1] == 'uv run --no-sync pytest -n "$workers"'
 
 
-def test_core_depends_on_every_part_and_is_never_skipped():
+def test_core_depends_on_every_part_and_is_skipped_only_on_a_draft():
     body = job("core")
     assert "    needs: [scope, core-tests, core-checks]" in body
-    assert [line.strip() for line in body if line.startswith("    if:")] == ["if: ${{ always() }}"]
+    assert [line.strip() for line in body if line.startswith("    if:")] == [
+        "if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) "
+        "&& always() }}"
+    ]
 
 
 def test_core_runs_no_code_of_its_own():

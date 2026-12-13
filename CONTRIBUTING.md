@@ -56,7 +56,8 @@ reports one check per container base. `fast` runs ruff, `scripts/check-workflows
 short list of contract tests that start no worker and need no OCR data or model, among them
 every test that reads a documentation file. It waits for no other job and runs on every change.
 `core` carries the strict suite, OCR, and the wheel smokes, and stays the evidence for a code
-change.
+change. A draft pull request runs no job except the secret scan (#26); mark it
+"Ready for review" to start the full run.
 
 A documentation-only change skips `core`, `isolation-preflight`, and `isolation-container`; a
 job skipped by its condition reports success to a required check. `scope`, `fast`, and `docs`

@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from tests.ci_workflow_helpers import (
+    NOT_A_DRAFT,
     ROOT,
     WORKFLOW,
     command,
@@ -133,7 +134,7 @@ def test_a_failed_scope_job_still_runs_the_gated_jobs(name):
     assert [line.strip() for line in body if line.startswith("    needs:")] == ["needs: scope"]
     conditions = [line.strip() for line in body if line.startswith("    if:")]
     assert conditions == [
-        "if: ${{ !cancelled() && (needs.scope.result != 'success' "
+        f"if: ${{{{ ({NOT_A_DRAFT}) && !cancelled() && (needs.scope.result != 'success' "
         "|| needs.scope.outputs.code == 'true') }}"
     ]
 
@@ -386,7 +387,7 @@ def fast_selection() -> list[str]:
 def test_the_fast_job_depends_on_no_other_job_and_keeps_its_own_group():
     body = job("fast")
     assert not any(line.startswith("    needs:") for line in body)
-    assert not any(line.startswith("    if:") for line in body)
+    assert [line.strip() for line in body if line.startswith("    if:")] == [f"if: {NOT_A_DRAFT}"]
     start = body.index("    concurrency:")
     group = body[start + 1].strip()
     assert group == "group: ci-fast-${{ github.event.pull_request.number || github.run_id }}"

@@ -1,7 +1,9 @@
 # License and dependency inventory
 
 Status: current for the locked runtime set in `uv.lock`; re-checked on 2026-12-06 for the
-public distribution of the wheel ([ADR 0006](decisions/0006-public-release-as-iceshelf-capture.md)).
+public distribution of the wheel ([ADR 0006](decisions/0006-public-release-as-iceshelf-capture.md));
+the `pikepdf` 10.18.4 and `zxing-cpp` 3.2.1 rows re-checked on 2026-12-13 (same license
+expressions, license files, and bundled native libraries as the versions they replace).
 
 This document is an engineering inventory, not legal advice, and upstream license identifiers do
 not replace the license and notice files shipped inside each wheel or operating-system package.
@@ -59,7 +61,7 @@ does not claim an independent line-by-line audit of every bundled upstream compo
 | `markdown-it-py` | `4.2.0` | Transitive (via `typer` -> `rich`) | `MIT` (classifier `License :: OSI Approved :: MIT License`) | `markdown_it_py-4.2.0.dist-info/METADATA` (no `License-Expression` or `License` header), `licenses/LICENSE`, `licenses/LICENSE.markdown-it`. Pure Python. |
 | `mdurl` | `0.1.2` | Transitive (via `typer` -> `rich` -> `markdown-it-py`) | `MIT` (classifier `License :: OSI Approved :: MIT License`) | `mdurl-0.1.2.dist-info/METADATA` (no `License-Expression` or `License` header), `mdurl-0.1.2.dist-info/LICENSE`. Pure Python. |
 | `packaging` | `26.3` | Transitive (via `pikepdf`) | `Apache-2.0 OR BSD-2-Clause` (`License-Expression`) | `packaging-26.3.dist-info/METADATA`, `licenses/LICENSE`, `licenses/LICENSE.APACHE`, `licenses/LICENSE.BSD`. Pure Python. |
-| `pikepdf` | `10.18.3` | Direct | `MPL-2.0` (`License-Expression`) | `pikepdf-10.18.3.dist-info/METADATA`, `licenses/LICENSE.txt`. Platform wheel bundles native libraries in `pikepdf.libs/` (QPDF 12.4.2 `libqpdf`, `libjpeg`) and data files under `pikepdf/pdfa/`; third-party notices are in `pikepdf-10.18.3.dist-info/licenses/third-party-licenses/` (indexed by `README.md`) and `sboms/auditwheel.cdx.json` (not independently audited component by component). |
+| `pikepdf` | `10.18.4` | Direct | `MPL-2.0` (`License-Expression`) | `pikepdf-10.18.4.dist-info/METADATA`, `licenses/LICENSE.txt`. Platform wheel bundles native libraries in `pikepdf.libs/` (QPDF 12.4.2 `libqpdf`, `libjpeg`) and data files under `pikepdf/pdfa/`; third-party notices are in `pikepdf-10.18.4.dist-info/licenses/third-party-licenses/` (indexed by `README.md`) and `sboms/auditwheel.cdx.json` (not independently audited component by component). |
 | `pillow` | `13.0.0` | Direct (also via `pikepdf`) | `MIT-CMU` (`License-Expression`) | `pillow-13.0.0.dist-info/METADATA`, `licenses/LICENSE`. Platform wheel bundles compiled native image, font, and codec shared libraries in `pillow.libs/` (18 shared objects on Linux x86-64); bundled library notices are appended in `pillow-13.0.0.dist-info/licenses/LICENSE` and listed in `sboms/pillow-13.0.0.cdx.json` and `sboms/auditwheel.cdx.json` (not independently audited component by component). |
 | `pydantic` | `2.14.4` | Direct (also via `typer`) | `MIT` (`License-Expression`) | `pydantic-2.14.4.dist-info/METADATA`, `licenses/LICENSE`. Pure Python. |
 | `pydantic-core` | `2.50.5` | Transitive (via `pydantic`; also via `typer` -> `pydantic`) | `MIT` (`License-Expression`) | `pydantic_core-2.50.5.dist-info/METADATA`, `licenses/LICENSE`. Platform wheel compiles a Rust extension (`pydantic_core/_pydantic_core.*.so`) bundling Rust crates; the wheel's crate CycloneDX SBOM is at `pydantic_core-2.50.5.dist-info/sboms/pydantic-core.cyclonedx.json` (101 components; not independently audited crate by crate). |
@@ -70,7 +72,7 @@ does not claim an independent line-by-line audit of every bundled upstream compo
 | `typer` | `0.29.3` | Direct | `MIT` (`License-Expression`) | `typer-0.29.3.dist-info/METADATA`, `licenses/LICENSE`. Pure Python; vendors Click code under `typer/_click/` with its BSD-3-Clause notice at `typer/_click/LICENSE.txt`. |
 | `typing-extensions` | `4.16.0` | Transitive (via `pydantic`, `pydantic` -> `pydantic-core`, `pydantic` -> `typing-inspection`; also via `typer` -> `pydantic`) | `PSF-2.0` (`License-Expression`) | `typing_extensions-4.16.0.dist-info/METADATA`, `licenses/LICENSE`. Pure Python. |
 | `typing-inspection` | `0.4.4` | Transitive (via `pydantic`; also via `typer` -> `pydantic`) | `MIT` (`License-Expression`) | `typing_inspection-0.4.4.dist-info/METADATA`, `licenses/LICENSE`. Pure Python. |
-| `zxing-cpp` | `3.2.0.post1` | Direct | `Apache-2.0` (`License-Expression`) | `zxing_cpp-3.2.0.post1.dist-info/METADATA`, `licenses/LICENSE`. Platform wheel compiles C++ extension `zxingcpp/zxingcpp.abi3.so` dynamically linked against host C/C++ runtime libraries (`libstdc++`, `libgcc_s`, `libc`, `libm`, `ld-linux-x86-64`). |
+| `zxing-cpp` | `3.2.1` | Direct | `Apache-2.0` (`License-Expression`) | `zxing_cpp-3.2.1.dist-info/METADATA`, `licenses/LICENSE`. Platform wheel compiles C++ extension `zxingcpp/zxingcpp.abi3.so` dynamically linked against host C/C++ runtime libraries (`libstdc++`, `libgcc_s`, `libc`, `libm`, `ld-linux-x86-64`). |
 
 [tests/test_license_inventory.py](../tests/test_license_inventory.py) guards this table and the
 `mail`-extra table below offline against `uv.lock`: it computes the closure of

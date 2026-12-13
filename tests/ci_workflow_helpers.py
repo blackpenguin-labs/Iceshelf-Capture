@@ -11,6 +11,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 STEP_KEY = r"^(?:      - |        ){}:"
+# #26: the job-level condition that skips a draft pull request.
+NOT_A_DRAFT = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
 
 
 def job(name: str) -> list[str]:

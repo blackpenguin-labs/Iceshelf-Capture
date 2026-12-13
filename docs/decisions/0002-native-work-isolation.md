@@ -224,3 +224,23 @@ and `core-checks` succeeded, or when `scope` found a documentation-only change a
 skipped; any other result, a cancellation included, fails it. Strict isolation, the scope rule,
 and the required-check set of the ruleset on `main` are unchanged. The repository is public, so
 the additional hosted jobs cost no runner minutes.
+
+Amendment (2026-12-13, #26, draft pull requests): `ci.yml` and `docs.yml` run on the pull
+request types `opened`, `synchronize`, `reopened`, and `ready_for_review`, and every job of both
+except `core` carries the condition
+`github.event_name != 'pull_request' || !github.event.pull_request.draft`. A draft therefore runs
+no real work: those jobs are skipped by their condition and report success, and "Ready for
+review" starts the full run on the same head. The gated jobs keep the condition in front of the
+scope rule, so a skipped `scope` cannot start them. `core` keeps `always()` and fails on a draft
+on purpose: GitHub creates the ready run's `core` check only when its shards finish, and until
+then the head's latest `core` result is the draft's. Observed on PR #32: with a skipped draft
+`core` (head `9737657`), the head showed a green `core` while the ready run's shards were still
+running. With the failing draft `core` (head `cc4a1de`, draft run 49088947923), the draft's red
+`core` stayed the head's result after "Ready for review" while `scope`, `fast`, `docs`, and
+`isolation-preflight` turned green, until the ready run's `core` succeeded about seven minutes
+later (run 49089069433). How GitHub picks between check runs of one name is not documented
+beyond this behavior, so the guarantee rests on that observation and on the draft `core` never
+being green. The secret
+scan deliberately stays on drafts: a secret pushed to a draft of this public repository is public
+as well, and the scan takes under a minute. Pushes to `main`, manual runs, job names, and the
+required-check set are unchanged. Dependabot opens its grouped pull requests monthly.

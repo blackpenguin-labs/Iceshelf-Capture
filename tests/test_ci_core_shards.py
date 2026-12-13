@@ -57,10 +57,11 @@ def test_core_runs_no_code_of_its_own():
     assert "uses:" not in text and "uv " not in text and "pytest" not in text
 
 
-def decide(scope: str, code: str, tests: str, checks: str) -> int:
+def decide(scope: str, code: str, tests: str, checks: str, draft: str = "false") -> int:
     script = command(steps("core")[0])
     assert script is not None
-    env = {"SCOPE": scope, "CODE": code, "TESTS": tests, "CHECKS": checks, "PATH": "/usr/bin:/bin"}
+    env = {"SCOPE": scope, "CODE": code, "TESTS": tests, "CHECKS": checks, "DRAFT": draft}
+    env["PATH"] = "/usr/bin:/bin"
     done = subprocess.run(
         ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
         env=env,
@@ -101,3 +102,12 @@ def test_core_passes_for_green_parts_or_a_documentation_only_change(scope, code,
 )
 def test_core_fails_for_any_other_combination(scope, code, tests, checks):
     assert decide(scope, code, tests, checks) != 0
+
+
+@pytest.mark.parametrize(
+    "scope,code,tests,checks",
+    [("skipped", "", "skipped", "skipped"), ("success", "false", "skipped", "skipped")],
+)
+def test_core_fails_on_a_draft_so_only_the_ready_run_can_satisfy_it(scope, code, tests, checks):
+    """#26: a skipped draft run must not leave a green core behind for the ready run's head."""
+    assert decide(scope, code, tests, checks, draft="true") != 0

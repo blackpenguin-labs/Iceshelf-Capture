@@ -227,11 +227,15 @@ the additional hosted jobs cost no runner minutes.
 
 Amendment (2026-12-13, #26, draft pull requests): `ci.yml` and `docs.yml` run on the pull
 request types `opened`, `synchronize`, `reopened`, and `ready_for_review`, and every job of both
-carries the condition `github.event_name != 'pull_request' || !github.event.pull_request.draft`.
-A draft therefore runs no job of them; each job is skipped by its condition and reports success,
-and "Ready for review" starts the full run on the same head, whose newer results the required
-checks then read. The gated jobs keep the condition in front of the scope rule, so a skipped
-`scope` cannot start them, and `core` passes on a draft only because it is skipped too. The
-secret scan deliberately stays on drafts: a secret pushed to a draft of this public repository is
-public as well, and the scan takes under a minute. Pushes to `main`, manual runs, job names, and
-the required-check set are unchanged. Dependabot opens its grouped pull requests monthly.
+except `core` carries the condition
+`github.event_name != 'pull_request' || !github.event.pull_request.draft`. A draft therefore runs
+no real work: those jobs are skipped by their condition and report success, and "Ready for
+review" starts the full run on the same head. The gated jobs keep the condition in front of the
+scope rule, so a skipped `scope` cannot start them. `core` keeps `always()` and fails on a draft
+on purpose: GitHub creates the ready run's `core` check only when its shards finish, and until
+then the required check reads the latest `core` result of the head (observed on PR #32, run of
+`9737657`). A skipped, and therefore green, draft `core` would let the head look mergeable while
+the strict shards still run; a red one keeps it blocked until the ready run reports. The secret
+scan deliberately stays on drafts: a secret pushed to a draft of this public repository is public
+as well, and the scan takes under a minute. Pushes to `main`, manual runs, job names, and the
+required-check set are unchanged. Dependabot opens its grouped pull requests monthly.

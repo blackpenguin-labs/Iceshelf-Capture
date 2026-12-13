@@ -1,8 +1,9 @@
 """#26: a draft pull request runs no CI job, except the secret scan; Dependabot is monthly.
 
 A job skipped by its `if` reports success to a required check, so every job of ci.yml and
-docs.yml carries the draft condition, and the gated jobs keep it in front of the scope rule: a
-skipped scope must not start them. ready_for_review starts the full run on the same head. The
+docs.yml except `core` carries the draft condition, and the gated jobs keep it in front of the
+scope rule: a skipped scope must not start them. `core` runs on a draft and fails, so the required
+check stays red until the ready_for_review run on the same head reports its own result. The
 secret scan stays on drafts, because a secret pushed to a draft of this public repository is
 public too.
 """
@@ -36,6 +37,8 @@ def test_a_draft_pull_request_runs_no_job_and_ready_for_review_starts_one(name):
     workflow = WORKFLOW.with_name(name)
     assert PR_TYPES in workflow.read_text().splitlines()
     conditions = first_conditions(workflow)
+    # core is the exception: it runs on a draft and fails there (tests/test_ci_core_shards.py).
+    conditions.pop("core", None)
     assert conditions and all(NOT_A_DRAFT in value for value in conditions.values()), conditions
 
 

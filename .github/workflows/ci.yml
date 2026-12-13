@@ -286,8 +286,12 @@ jobs:
     # change and both were skipped by their `if`. A failed, cancelled, or unexpectedly skipped
     # job fails core, and so does a failed scope job. always() keeps core from being skipped,
     # since a skipped job would report success to the required check.
+    # #26: on a draft every other job is skipped, so core fails there on purpose. That red core
+    # stays the latest core result of the head until the "Ready for review" run reports its
+    # own, so a skipped draft run can never satisfy the required check while the strict
+    # shards of the ready run are still running.
     needs: [scope, core-tests, core-checks]
-    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always() }}
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -298,8 +302,13 @@ jobs:
           CODE: ${{ needs.scope.outputs.code }}
           TESTS: ${{ needs.core-tests.result }}
           CHECKS: ${{ needs.core-checks.result }}
+          DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
         run: |
           echo "scope=$SCOPE code=$CODE core-tests=$TESTS core-checks=$CHECKS"
+          if [ "$DRAFT" = true ]; then
+            echo "::error::Draft pull request: CI runs after 'Ready for review' (#26)."
+            exit 1
+          fi
           if [ "$SCOPE" = success ] && [ "$CODE" = false ]; then
             [ "$TESTS" = skipped ] && [ "$CHECKS" = skipped ] && exit 0
           fi

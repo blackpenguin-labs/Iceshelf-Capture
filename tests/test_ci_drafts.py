@@ -42,16 +42,25 @@ def test_a_draft_pull_request_runs_no_job_and_ready_for_review_starts_one(name):
     assert conditions and all(NOT_A_DRAFT in value for value in conditions.values()), conditions
 
 
+def trigger_block(workflow: Path) -> list[str]:
+    """The lines of the top-level ``on:`` mapping, up to the next top-level key."""
+    lines = workflow.read_text().splitlines()
+    start = lines.index("on:") + 1
+    end = next(i for i in range(start, len(lines)) if re.match(r"\S", lines[i]))
+    return [line for line in lines[start:end] if line.strip() and not line.lstrip().startswith("#")]
+
+
 def test_the_secret_scan_still_runs_on_a_draft_pull_request():
     secrets = WORKFLOW.with_name("secrets.yml")
     assert first_conditions(secrets) == {"secrets": ""}
-    lines = secrets.read_text().splitlines()
-    after = lines[lines.index("  pull_request:") + 1]
-    # Without `types`, pull_request runs on opened, synchronize, and reopened; a `types` list
-    # must keep all three, so no push to a draft or a ready pull request goes unscanned.
-    if after.startswith("    types:"):
-        listed = {item.strip() for item in after.split("[", 1)[1].rstrip("]").split(",")}
-        assert {"opened", "synchronize", "reopened"} <= listed, after
+    # The whole trigger mapping is pinned: pull_request without any filter runs on opened,
+    # synchronize, and reopened, so no push to a draft or a ready pull request goes unscanned.
+    assert trigger_block(secrets) == [
+        "  push:",
+        "    branches: [main]",
+        "  pull_request:",
+        "  workflow_dispatch:",
+    ]
 
 
 def test_dependabot_opens_its_grouped_pull_requests_monthly():

@@ -3,8 +3,9 @@ name: Core and CLI
 on:
   push:
     branches: [main]
-  # #26: a draft pull request runs no job; ready_for_review starts the full run. Every job
-  # carries the draft condition, because a job skipped by its `if` reports success.
+  # #26: a draft pull request runs no real work; ready_for_review starts the full run. Every
+  # job but core carries the draft condition (a job skipped by its `if` reports success), and
+  # core fails on a draft so that no green core is left behind for the ready run's head.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   # Manual runs repeat every job, for example on main.
@@ -286,10 +287,11 @@ jobs:
     # change and both were skipped by their `if`. A failed, cancelled, or unexpectedly skipped
     # job fails core, and so does a failed scope job. always() keeps core from being skipped,
     # since a skipped job would report success to the required check.
-    # #26: on a draft every other job is skipped, so core fails there on purpose. That red core
-    # stays the latest core result of the head until the "Ready for review" run reports its
-    # own, so a skipped draft run can never satisfy the required check while the strict
-    # shards of the ready run are still running.
+    # #26: on a draft every other job is skipped, so core fails there on purpose. GitHub creates
+    # the ready run's core check only when its shards finish, so until then the head's core
+    # result is the draft's; failing it means a draft run never leaves a green core behind.
+    # Observed on PR #32: the draft core failed at 08:47Z, stayed the head's core result after
+    # "Ready for review", and the ready run's core replaced it at 08:54Z.
     needs: [scope, core-tests, core-checks]
     if: ${{ always() }}
     runs-on: ubuntu-24.04

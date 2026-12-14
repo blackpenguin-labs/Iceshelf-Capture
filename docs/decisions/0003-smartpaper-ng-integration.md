@@ -58,6 +58,11 @@ Consequences of the vendored wheel:
   SmartPaper NG backend image; only the scan-worker stage adds bubblewrap and libseccomp.
   Native parsing still runs only in the scan lane under strict isolation.
 
+> **Historical note (2026-12-14):** The wheel update procedure below records the historical state
+> of 2026-10-23 (including the host's former `integration` branch and separate promotion to `dev`)
+> and is superseded by [the rollout runbook](../rollout.md#1-rollout-of-a-new-capture-wheel) as
+> the one current hand-over flow.
+
 Wheel update procedure:
 
 1. Change and merge here; bump `version` in `pyproject.toml` whenever behaviour or a contract

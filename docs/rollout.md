@@ -53,10 +53,16 @@ row for the promoter applies unchanged.
 
 ### Before building the handover wheel
 
-1. Select a merged `main` commit whose required CI checks (`scope`, `core`, `isolation-preflight`,
-   `docs`) passed.
-2. Confirm that `version` in `pyproject.toml` was bumped whenever runtime behavior or a contract
-   changed: Iceshelf binds inventory publication keys to the Capture version (ADR 0003).
+Hand-over order: **version bump -> merged Capture `main` commit -> reproducible wheel build ->
+recorded SHA-256 digest -> host pin PR against the host's `main` -> separate acceptance on each
+side** (Capture's commit is accepted on Capture's `main` before building the wheel; the host's
+vendoring PR is reviewed and accepted separately on the host's `main`).
+
+1. Bump `version` in `pyproject.toml` whenever runtime behavior or a contract changes before
+   building the wheel: Iceshelf binds inventory publication keys to the Capture version
+   ([ADR 0003](decisions/0003-smartpaper-ng-integration.md)).
+2. Merge to Capture's `main` and select the merged `main` commit whose required CI checks
+   (`scope`, `core`, `isolation-preflight`, `docs`) passed.
 3. Confirm that any widened runtime dependency range has strict-suite evidence recorded in
    [runtime compatibility](compatibility.md#measured-combinations) and that
    [license and dependency inventory](native-licenses.md) matches `uv.lock`
@@ -118,11 +124,11 @@ Record the source commit, package version, wheel file name, and SHA-256 together
    [examples/native_smoke.py](../examples/native_smoke.py),
    [examples/neutral_consumer.py](../examples/neutral_consumer.py), and
    [examples/error_report_smoke.py](../examples/error_report_smoke.py).
-3. **Host vendoring and image build (host-owned).** Following
+3. **Host vendoring and image build (host-owned).** Under the vendored-wheel boundary in
    [ADR 0003](decisions/0003-smartpaper-ng-integration.md), the host replaces its vendored wheel
    (under `backend/vendor/` in Iceshelf), re-locks for `iceshelf-capture` only so its
-   lockfile pins the new wheel SHA-256, records commit and digest in its adapter ADR / release
-   manifest, retains Capture's `LICENSE` and `NOTICE`, the installed wheels' `.dist-info` notices, and OS
+   lockfile pins the new wheel SHA-256, records commit, version, and digest in its adapter ADR /
+   release manifest, retains Capture's `LICENSE` and `NOTICE`, the installed wheels' `.dist-info` notices, and OS
    copyright files ([license inventory](native-licenses.md)),
    and builds its scan-worker image with `bubblewrap`, `libseccomp2`, and any required Tesseract
    language packages ([deployment isolation](deployment-isolation.md#required-settings)).
@@ -137,12 +143,14 @@ Record the source commit, package version, wheel file name, and SHA-256 together
      crossing those versions: `plan/5`/`manifest/5` support (`0.1.0a7`), `DeskewRejectedError`
      reason `annotations` fallback (#159), `inspect_features` and `feature-report/5` (`0.1.0a22`),
      and `OUTPUT_INVALID` `check` context (`0.1.0a23`).
-4. **Host suite and deployment checks (host-owned).** Run the host's own backend suite, verify the
-   deployed scan-worker container runs with the required seccomp profile,
+4. **Host suite, PR to host `main`, and separate acceptance (host-owned).** Run the host's own
+   backend suite, verify the deployed scan-worker container runs with the required seccomp profile,
    `systempaths=unconfined`, and on AppArmor hosts `apparmor=iceshelf-capture-worker`
    (`docker inspect --format '{{.AppArmorProfile}}' CONTAINER`,
-   [deployment isolation](deployment-isolation.md#required-settings)), and keep the scan lane
-   disabled until the owner authorizes activation.
+   [deployment isolation](deployment-isolation.md#required-settings)), and open the host vendoring
+   PR against the host's `main` branch with the Capture commit, package version, and wheel SHA-256.
+   Acceptance is separate on each side; keep the scan lane disabled until the owner authorizes
+   activation.
 
 ### Capture-owned post-installation gate: `iceshelf-capture readiness --json`
 

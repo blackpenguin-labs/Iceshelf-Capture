@@ -38,6 +38,21 @@ artificial package/load test. -->
 content/order/mapping. Page count alone is not enough. For package/CLI changes, check
 the wheel and entry point outside the source tree. Do not attach private scans/logs. -->
 
+## Independent review
+
+<!-- Applies only to the exact 40-character head SHA named below; invalid after a relevant later push.
+Public repository: record only publishable facts—no internal work orders, session identifiers,
+internal links, host names, or local paths. -->
+
+- Base commit (full 40-character SHA):
+- Reviewed head (full 40-character SHA):
+- Reviewer (harness and model family):
+- Independent read-only review: confirmed / not yet confirmed
+- Scope:
+- Findings (severity, repository-relative location, impact; or "none"):
+- Remaining gaps:
+- Verdict (`accepted` / `changes requested` / `incomplete`):
+
 ## Documentation and acceptance
 
 <!-- Scale this to the change (CONTRIBUTING, "Proportionate acceptance"). -->

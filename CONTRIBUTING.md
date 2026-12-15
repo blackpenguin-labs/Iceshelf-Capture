@@ -47,6 +47,12 @@ the clean wheel/entry-point smoke check outside the source tree. Prose/template-
 need focused content/link/syntax checks rather than artificial runtime tests.
 Report PASS/FAIL/NOT_RUN honestly with evidence or a reason.
 
+Record an independent read-only review in the pull request template's "Independent review"
+section with full 40-character base and head SHAs, naming the reviewer's harness and model
+family. A review applies only to the exact head it names and is invalid after a relevant later
+push. Because this repository is public, keep internal work orders, session identifiers,
+internal links, host names, and local paths out of pull requests and review records.
+
 CI runs seven jobs on a pull request, each on a GitHub-hosted Ubuntu 24.04 runner. `scope`,
 `fast`, `core`, `isolation-preflight`, `docs`, and `Secret scan (gitleaks)` are the required
 checks of the ruleset on `main`. The secret scan (`.github/workflows/secrets.yml`) runs gitleaks

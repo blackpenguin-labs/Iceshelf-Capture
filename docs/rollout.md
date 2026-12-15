@@ -62,7 +62,9 @@ vendoring PR is reviewed and accepted separately on the host's `main`).
    building the wheel: Iceshelf binds inventory publication keys to the Capture version
    ([ADR 0003](decisions/0003-smartpaper-ng-integration.md)).
 2. Merge to Capture's `main` and select the merged `main` commit whose required CI checks
-   (`scope`, `core`, `isolation-preflight`, `docs`) passed.
+   (`scope`, `fast`, `core`, `isolation-preflight`, `docs`, and `Secret scan (gitleaks)`) passed
+   as a code/release run (`scope` output `code=true`, with `core-tests` and `core-checks`
+   executed rather than skipped; see [CI checks and evidence](../CONTRIBUTING.md#ci-checks-and-evidence)).
 3. Confirm that any widened runtime dependency range has strict-suite evidence recorded in
    [runtime compatibility](compatibility.md#measured-combinations) and that
    [license and dependency inventory](native-licenses.md) matches `uv.lock`

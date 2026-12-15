@@ -53,27 +53,41 @@ family. A review applies only to the exact head it names and is invalid after a 
 push. Because this repository is public, keep internal work orders, session identifiers,
 internal links, host names, and local paths out of pull requests and review records.
 
-CI runs seven jobs on a pull request, each on a GitHub-hosted Ubuntu 24.04 runner. `scope`,
-`fast`, `core`, `isolation-preflight`, `docs`, and `Secret scan (gitleaks)` are the required
-checks of the ruleset on `main`. The secret scan (`.github/workflows/secrets.yml`) runs gitleaks
-over the whole history with the rules in `.gitleaks.toml`; a real finding is rotated, and only a
-reviewed synthetic test value gets an allowlist entry, by rule, file, and exact value. `isolation-container` checks strict isolation in the documented container setup and
-reports one check per container base. `fast` runs ruff, `scripts/check-workflows.sh`, and a
-short list of contract tests that start no worker and need no OCR data or model, among them
-every test that reads a documentation file. It waits for no other job and runs on every change.
-`core` carries the strict suite, OCR, and the wheel smokes, and stays the evidence for a code
-change. A draft pull request runs only the secret scan and a `core` that fails on purpose (#26);
-mark it "Ready for review" to start the full run.
+### CI checks and evidence
 
-A documentation-only change skips `core`, `isolation-preflight`, and `isolation-container`; a
-job skipped by its condition reports success to a required check. `scope`, `fast`, and `docs`
-run for such a change, as does the separate secret scan. Documentation means
-`docs/`, `openwiki/`, `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `SECURITY.md`,
-`.github/ISSUE_TEMPLATE/`, and `.github/pull_request_template.md`. `README.md` is the package's
-readme and becomes wheel metadata, so a change to it runs every job, as does a change to any
-other path, an unknown base, or a failed `scope` job. A new test that reads a documentation file
-belongs in the `fast` list; `tests/test_ci_workflow.py` fails for a test file that joins a path
-under `docs/` and is missing there. After a workflow change, run
+CI runs on GitHub-hosted Ubuntu 24.04 runners across three workflows (`ci.yml`, `docs.yml`,
+`secrets.yml`). `scope`, `fast`, `core`, `isolation-preflight`, `docs`, and
+`Secret scan (gitleaks)` are the six required checks of the ruleset on `main`. The secret scan
+(`.github/workflows/secrets.yml`) runs gitleaks over the whole history with the rules in
+`.gitleaks.toml`; a real finding is rotated, and only a reviewed synthetic test value gets an
+allowlist entry, by rule, file, and exact value. `isolation-container` checks strict isolation in
+the documented container setup and reports one check per container base (`ubuntu:24.04`,
+`debian:13`). `fast` runs ruff, `scripts/check-workflows.sh`, and a short list of contract tests
+that start no worker and need no OCR data or model, among them every test that reads a
+documentation file. It waits for no other job and runs on every non-draft change.
+
+`core` is an aggregator (`if: always()`), not the strict suite itself: it runs no tests of its
+own. On a code run it passes only when `scope`, all four `core-tests` shards (the strict suite),
+and `core-checks` (file size limit, lint, OCR evaluation, and wheel smokes) all succeeded. On a
+documentation-only run `core` still executes and passes because `scope` succeeded with
+`code=false` and `core-tests` and `core-checks` were skipped; a green `core` on a
+documentation-only run is therefore not evidence of executed native or strict tests. On a draft
+pull request `core` fails on purpose (#26) so no green `core` is left behind for the ready run's
+head; mark the PR "Ready for review" to start the full run.
+
+| Run kind | Executes | Passes by skip | Evidence to cite |
+| --- | --- | --- | --- |
+| Draft PR | `Secret scan (gitleaks)`, `core` (fails on purpose, #26) | `scope`, `fast`, `core-tests` (4 shards), `core-checks`, `isolation-preflight`, `isolation-container` (2 legs), `docs` | None; mark "Ready for review" to run CI. |
+| Documentation-only (`scope` outputs `code=false`) | `scope`, `fast`, `core` (aggregator; passes on skip of `core-tests` and `core-checks`), `docs`, `Secret scan (gitleaks)` | `core-tests` (4 shards), `core-checks`, `isolation-preflight`, `isolation-container` (2 legs) | `scope` (`code=false`), `fast`, `docs`, `Secret scan (gitleaks)` with head commit and run/job IDs. Never cite `core` or `isolation-preflight` as executed native or strict tests. |
+| Code (`scope` outputs `code=true`, failed `scope`, unknown base, or `workflow_dispatch`) | `scope`, `fast`, `core-tests` (4 shards), `core-checks`, `core` (aggregator), `isolation-preflight`, `isolation-container` (2 legs), `docs`, `Secret scan (gitleaks)` | None | All six required checks (`scope`, `fast`, `core`, `isolation-preflight`, `docs`, `Secret scan (gitleaks)`) plus `isolation-container`, with head commit and run/job IDs. |
+| Release (merged `main` commit for a handover wheel; version bump in `pyproject.toml` sets `code=true`) | Same as Code: `scope`, `fast`, `core-tests` (4 shards), `core-checks`, `core` (aggregator), `isolation-preflight`, `isolation-container` (2 legs), `docs`, `Secret scan (gitleaks)` | None | All six required checks on `source_commit` (`scope` with `code=true`, `fast`, `core` backed by executed `core-tests` and `core-checks`, `isolation-preflight`, `docs`, `Secret scan (gitleaks)`) in the [release record](docs/rollout.md#3-release-record-template-capture-side). |
+
+Documentation means `docs/`, `openwiki/`, `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`,
+`SECURITY.md`, `.github/ISSUE_TEMPLATE/`, and `.github/pull_request_template.md`. `README.md` is
+the package's readme and becomes wheel metadata, so a change to it runs every job, as does a
+change to any other path, an unknown base, or a failed `scope` job. A new test that reads a
+documentation file belongs in the `fast` list; `tests/test_ci_workflow.py` fails for a test file
+that joins a path under `docs/` and is missing there. After a workflow change, run
 `scripts/check-workflows.sh` (pinned, checksum-verified actionlint, cached under
 `~/.cache/iceshelf-capture/`; set `ACTIONLINT` to use another binary) and
 `uv run --no-sync pytest tests/test_ci_workflow.py tests/test_ci_pinned_leg.py`, which runs

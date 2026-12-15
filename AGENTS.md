@@ -102,7 +102,11 @@ Vibe also read `AGENTS.md` directly (agy and Vibe: verify per release).
   the model stays a form field. The planning tool ("it's a Plan") carries the same four fields;
   where the two disagree, the newer entry wins and the agent says so in its status comment.
 - A pull request names harness, model, effort and host of its author. A final review comes from
-  a different harness or model family, is read-only and names the reviewed commit.
+  a different harness or model family, is read-only, and records the reviewer's harness and
+  model family together with the exact 40-character base and reviewed head SHAs. A review
+  applies only to the head it names and is invalid after a relevant later push. Because this
+  repository is public, the pull request holds only publishable facts: no session identifiers,
+  internal links, host names, or local paths.
 - A model or effort choice grants no permission and changes none of the rules in this file.
 
 ## Agents and roles
@@ -122,8 +126,9 @@ sessions:
   configuration that is in force, and for a read-only role confirm on a scratch target that a
   write is refused and that the worktree is unchanged afterwards.
 - A worker's report is a claim. The controller reads the diff, runs the checks itself, and
-  checks every review finding against the code. Review again after the last relevant push of
-  a merge-sensitive change.
+  checks every review finding against the code. A review applies only to the exact head commit
+  it names and is invalid after a relevant later push; review again after the last relevant
+  push of a merge-sensitive change.
 - Drafts and exploration may iterate freely in an isolated copy against synthetic fixtures.
   What mutates a PDF, changes isolation, or publishes a result is decided by reviewable code
   and its tests, not by an agent at run time.

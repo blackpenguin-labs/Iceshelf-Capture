@@ -43,6 +43,9 @@ Decisions:
 
 Consequences of the vendored wheel:
 
+> The bounds below record the original integration decision, not the current wheel metadata.
+> Current Capture wheels require Pillow >=13,<14; see `pyproject.toml` for current bounds.
+
 - **Updates are manual.** Dependabot does not update a path dependency. Every fix here reaches
   SmartPaper NG only through the update procedure below.
 - **This package's version bounds apply to all of SmartPaper NG.** `pikepdf>=9.5,<11`,

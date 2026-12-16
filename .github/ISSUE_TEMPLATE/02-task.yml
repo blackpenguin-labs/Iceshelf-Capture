@@ -53,7 +53,7 @@ body:
     id: validation
     attributes:
       label: Smallest meaningful evidence
-      description: Domain tests/fixtures or document check. Documentation-only changes need no package or load test.
+      description: "Domain tests/fixtures or document check. Documentation-only changes need no package or load test. Name the smallest regression fixture and command, the expected result, and when to stop and report a blocker instead of substituting a weaker check."
     validations:
       required: true
   - type: markdown

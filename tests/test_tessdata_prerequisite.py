@@ -18,6 +18,7 @@ def test_empty_lookup_reports_every_required_file(tmp_path, monkeypatch):
 def test_local_run_skips_with_the_shared_reason(tmp_path, monkeypatch):
     monkeypatch.setattr(ocr_data, "TESSDATA_PATHS", (tmp_path,))
     monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("ICESHELF_CAPTURE_REQUIRE_PREREQUISITES", raising=False)
     reason = tessdata_reason()
     assert reason is not None
     assert reason.startswith("Tesseract data missing: deu.traineddata, eng.traineddata")
@@ -30,6 +31,7 @@ def test_local_run_skips_with_the_shared_reason(tmp_path, monkeypatch):
 def test_ci_run_fails_with_the_shared_reason(tmp_path, monkeypatch):
     monkeypatch.setattr(ocr_data, "TESSDATA_PATHS", (tmp_path,))
     monkeypatch.setenv("CI", "true")
+    monkeypatch.delenv("ICESHELF_CAPTURE_REQUIRE_PREREQUISITES", raising=False)
     reason = tessdata_reason()
     assert reason is not None
     with pytest.raises(pytest.fail.Exception) as failed:
@@ -37,7 +39,21 @@ def test_ci_run_fails_with_the_shared_reason(tmp_path, monkeypatch):
     assert str(failed.value) == reason
 
 
-def test_complete_lookup_is_accepted(tmp_path, monkeypatch):
+def test_required_local_run_fails_with_the_shared_reason(tmp_path, monkeypatch):
+    monkeypatch.setattr(ocr_data, "TESSDATA_PATHS", (tmp_path,))
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setenv("ICESHELF_CAPTURE_REQUIRE_PREREQUISITES", "1")
+    reason = tessdata_reason()
+    assert reason is not None
+    with pytest.raises(pytest.fail.Exception) as failed:
+        require_tessdata()
+    assert str(failed.value) == reason
+
+
+@pytest.mark.parametrize("required", ["0", "1"])
+def test_complete_lookup_is_accepted(tmp_path, monkeypatch, required):
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setenv("ICESHELF_CAPTURE_REQUIRE_PREREQUISITES", required)
     for name in TESSDATA_FILES:
         (tmp_path / name).write_bytes(b"stub")
     monkeypatch.setattr(ocr_data, "TESSDATA_PATHS", (tmp_path,))

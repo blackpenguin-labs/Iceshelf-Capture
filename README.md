@@ -102,6 +102,9 @@ workers and skips what a host lacks; CI runs it through strict workers and fails
 prerequisites and the checks for workflows and documentation are in
 [CONTRIBUTING](CONTRIBUTING.md#pull-requests-and-validation).
 
+For OCR acceptance, run `ICESHELF_CAPTURE_REQUIRE_PREREQUISITES=1 uv run --no-sync pytest -m tessdata -rs`
+and inspect the skip reasons. A skipped `tessdata` case is NOT_RUN, not evidence of acceptance.
+
 ## License
 
 Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE),

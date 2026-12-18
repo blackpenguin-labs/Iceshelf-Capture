@@ -104,7 +104,13 @@ preflight reports them. Real fault-injection process tests explicitly exercise `
 PDFium independently checks content, order, and rotation. CI also installs the wheel into
 fresh environments outside the source tree and runs the example smokes there.
 
-`uv run --no-sync pytest` runs the suite sequentially and needs no flags. For a faster full
+The strict integration command is `ICESHELF_CAPTURE_TEST_ISOLATION=strict uv run --no-sync pytest`.
+For OCR acceptance, run `ICESHELF_CAPTURE_REQUIRE_PREREQUISITES=1 uv run --no-sync pytest -m tessdata -rs`
+and inspect the skip reasons. The switch makes missing host prerequisites fail locally; a skipped
+`tessdata` case is NOT_RUN, not evidence of acceptance. Without the switch, local development
+can still skip missing prerequisites.
+
+The suite runs sequentially by default. For a faster full
 run, `pytest-xdist` is in the dev group: pass `-n <workers>` with no more workers than the
 CPUs you can spare, since every strict test starts bubblewrap sandboxes. CI derives the
 count from its container's CPU quota, at most 4. Tests must not depend on timing:

@@ -7,6 +7,8 @@ import pytest
 def test_skip_or_fail_uses_ci_policy(monkeypatch, ci):
     from tests.prerequisite_helpers import skip_or_fail
 
+    monkeypatch.delenv("ICESHELF_CAPTURE_REQUIRE_PREREQUISITES", raising=False)
+
     if ci is None:
         monkeypatch.delenv("CI", raising=False)
     else:

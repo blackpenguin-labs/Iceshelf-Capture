@@ -12,8 +12,11 @@ TESSDATA_LANGUAGES = ("deu", "eng", "osd")
 
 
 def skip_or_fail(reason: str) -> NoReturn:
-    """Fail on CI, but allow local runs without the host prerequisite."""
-    if os.environ.get("CI") == "true":
+    """Fail on CI or when requested; otherwise skip missing host prerequisites."""
+    if (
+        os.environ.get("CI") == "true"
+        or os.environ.get("ICESHELF_CAPTURE_REQUIRE_PREREQUISITES") == "1"
+    ):
         pytest.fail(reason)
     pytest.skip(reason)
 

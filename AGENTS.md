@@ -150,9 +150,12 @@ After functional changes, run the relevant checks:
 uv sync --locked
 uv run --no-sync ruff check .
 uv run --no-sync ruff format --check .
-uv run --no-sync pytest
+ICESHELF_CAPTURE_TEST_ISOLATION=strict uv run --no-sync pytest
 uv build
 ```
+
+For OCR acceptance, run `ICESHELF_CAPTURE_REQUIRE_PREREQUISITES=1 uv run --no-sync pytest -m tessdata -rs`
+and inspect the skip reasons. A skipped `tessdata` case is NOT_RUN, not evidence of acceptance.
 
 For package/CLI changes, also install the wheel into a fresh environment and invoke the entry
 point outside the source tree. For workflow changes, run `scripts/check-workflows.sh`. For

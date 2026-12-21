@@ -2,9 +2,9 @@
 
 from iceshelf_capture.errors import CaptureError
 from iceshelf_capture.models import Plan, PlanV2
-from iceshelf_capture.models_batch import PlanV3, PlanV4, PlanV5
+from iceshelf_capture.models_batch import BatchPlan, PlanV3, PlanV4, PlanV5, PlanV6
 
-OrganizationPlan = Plan | PlanV2 | PlanV3 | PlanV4 | PlanV5
+OrganizationPlan = Plan | PlanV2 | BatchPlan
 
 
 def _exclusions(plan):
@@ -41,7 +41,7 @@ def expected_provenance(plan: OrganizationPlan) -> dict:
                     record = None
                     if occurrence.deskew_degrees:
                         record = {"degrees": occurrence.deskew_degrees}
-                        if isinstance(plan, PlanV5):
+                        if isinstance(plan, PlanV5 | PlanV6):
                             record["scale"] = occurrence.deskew_scale
                     page["deskew"] = record
                 pages.append(page)

@@ -331,7 +331,7 @@ class RejectedDeskew:
 
     ``reference`` is the human page reference as written in the layout (for example
     ``1:1@180~0.41``); ``output_index`` and ``page_index`` are 1-based positions in the
-    layout. ``truncation`` means the page needs a scale below ``deskew.MIN_FIT_SCALE``.
+    layout. ``truncation`` means the page needs a scale below the configured ``min_fit_scale``.
     """
 
     reference: str

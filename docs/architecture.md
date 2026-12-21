@@ -50,7 +50,7 @@ not a general performance-comparison verdict.
 | Inventory `inventory/1` | SHA-256 of the entire input, byte size, page count, IDs, MediaBox, effective rotation |
 | Readiness `readiness/1` | Capture's part of an installation's readiness: strict isolation proven by one synthetic worker job, the engines that job used, and writable storage with a caller-chosen free-space threshold, as fixed checks with a status and a reason from a fixed vocabulary; from `readiness.check_readiness` and `iceshelf-capture readiness` (#25, 0.1.0a26). The [consumer contract](consumer-contract.md#readiness) lists the checks and reasons |
 | Error report `error/1` | A failed operation as `code`, `action` (`correct`, `recover`, `operator`), bounded `message`, and safe `context`; from `diagnostics.error_report` and `iceshelf-capture --error-format json` (#187, 0.1.0a20). New codes are compatible additions; the [catalogue](consumer-contract.md#error-codes) is authoritative |
-| Feature report `feature-report/5` | `features.json` of every plan/1–5 run records catalog losses by input and output (#199) alongside the input features and every recorded removal (feature, input, output file, and output pages for dead links); `outline_items` records partial outline loss (#19b.1), `optional_content_configs` dropped alternate layer configurations (#19b.2), `form_actions` removed field or widget actions and `form_fields` fields without a widget in the output (#19b.3, 0.1.0a8); journaled like plan.json and manifest.json and published before them (#19a.2). `feature-report/1` (0.1.0a3), `/2` (0.1.0a4), and `/3` (0.1.0a5–a7) and `/4` stay readable for status |
+| Feature report `feature-report/5` | `features.json` of every plan/1–6 run records catalog losses by input and output (#199) alongside the input features and every recorded removal (feature, input, output file, and output pages for dead links); `outline_items` records partial outline loss (#19b.1), `optional_content_configs` dropped alternate layer configurations (#19b.2), `form_actions` removed field or widget actions and `form_fields` fields without a widget in the output (#19b.3, 0.1.0a8); journaled like plan.json and manifest.json and published before them (#19a.2). `feature-report/1` (0.1.0a3), `/2` (0.1.0a4), and `/3` (0.1.0a5–a7) and `/4` stay readable for status |
 | Features `features/4` | Separate from inventory/1: document-level PDF features of one input (signatures, forms, XFA, structure tree, optional content, attachments, JavaScript, outlines, named destinations, page labels, output intents, portfolio, PDF/A claim, metadata) plus pages with named-destination links or page actions (#19a); `/2` adds `optional_content_configs` and `optional_content_problem` (#19b.2); `/3` adds `form_problem` (#19b.3). `/4` adds fixed catalog kinds and an unknown-entry count. Versions 1–3 remain readable. Form fields in /1 and /2 reject composition |
 | SourcePage ID | `sha256:<inputhash>:page:<1-based source page>`; independent of the path |
 | Occurrence ID | `output-1:page:<1-based output page>`; scoped within the respective plan |
@@ -64,10 +64,12 @@ not a general performance-comparison verdict.
 | Layout `layout/2` | layout/1 plus an optional `~DEG` deskew suffix per reference (0 < \|DEG\| ≤ 10, ≤ 2 decimals) |
 | Plan `plan/3` | Ordered multi-input plan: inputs, outputs, occurrences (rotation, copy), exclusions, digest |
 | Plan `plan/4` | plan/3 plus per-occurrence `deskew_degrees` (0 = none; signed display-clockwise degrees) |
-| Plan `plan/5` | plan/4 plus per-occurrence `deskew_scale` (1 = none; bounded to [0.98, 1] at four decimals; below 1 only with a nonzero angle); emitted only when an occurrence is fitted (#71) |
+| Plan `plan/5` | plan/4 plus per-occurrence `deskew_scale` (1 = none; bounded to [0.98, 1] at four decimals; below 1 only with a nonzero angle); emitted when the smallest scale is in [0.98, 1) (#71) |
+| Plan `plan/6` | Same fields as plan/5 with the hard range [0.90, 1] at four decimals. Compose emits it when any scale is below 0.98 (#49) |
 | Manifest `manifest/3` | Plan digest, ordered inputs, per-output results, reasoned exclusions, engine versions |
 | Manifest `manifest/4` | manifest/3 plus per-occurrence deskew angle, user-space matrix, and P/S SHA-256 |
-| Manifest `manifest/5` | manifest/4 with the fit `scale` in every deskew record (#71) |
+| Manifest `manifest/5` | manifest/4 with the fit `scale` in every deskew record, bounded to [0.98, 1] (#71) |
+| Manifest `manifest/6` | Same fields as manifest/5 with `scale` in [0.90, 1]. Apply emits it for plan/6 (#49) |
 | Receipt `completion/1` | `COMPLETE` with plan digest and hashes of result PDF and manifest |
 | Text-layer plan `textlayer-plan/1-3` | Searchable-derivative plans; byte-identical to their pre-deskew serialization |
 | Text-layer plan `textlayer-plan/4` | textlayer-plan/3 plus per-page deskew provenance (angle, matrix, P/S SHA-256) |
@@ -136,18 +138,18 @@ with 1 MiB encoded and decoded caps, depth 32, 4096 nodes, and DTDs, entity
 declarations, and external entities refused, so
 malformed, refused, or undecidable XMP counts as a PDF/A claim).
 `feature_policy` rejects, with one message naming every offending feature, signatures and
-portfolios on every rewrite path and, for plan/2–4, XFA, malformed, ambiguous, or unbounded forms
+portfolios on every rewrite path and, for plan/2–6, XFA, malformed, ambiguous, or unbounded forms
 (`form_problem`), and malformed, ambiguous, or unbounded optional content
 (`optional_content_problem`). Well-formed AcroForm fields and optional content are not rejected
 outright: they are kept by the plan-aware preservation described in the AcroForm and optional
 content sections below (#19b.2, #19b.3). Only legacy `features/1` and `/2` records, which carry no
 form evidence, still reject forms. Links to named destinations are accepted since #19b.1. The gate runs at plan creation from a PDF and at apply and resume
 before any run directory exists; the PDF-free planning functions do not gate, apply does.
-Text-layer runs are not gated: they only read plan/3/4 outputs whose inputs already passed.
+Text-layer runs are not gated: they only read plan/3–6 outputs whose inputs already passed.
 The [support matrix](pdf-support.md) lists what is supported, rejected, and not yet
 verified. Encrypted PDFs and PDFs needing repair are rejected.
 
-What passes the gate but cannot be carried is removed and recorded (#19a.2). plan/2–4 do not
+What passes the gate but cannot be carried is removed and recorded (#19a.2). plan/2–6 do not
 transfer source catalog entries; the structure tree, attachments, document JavaScript and
 OpenAction, the destination name tree (`named_destinations`), page labels, output intents, and
 metadata are recorded as removals for every output that contains a page of that input. The
@@ -171,12 +173,12 @@ evidence and never writes an action; a kept entry whose action was dropped count
 `outline_items`. Verification responses carry only `outline_digest`, a sha256 over the evidence,
 so a batch of outputs does not grow with titles. Named-destination resolution counts each shared
 `/Names` array once and stops after 16384 pairs; one resolver serves a whole inventory. plan/1 removes a PDF/A
-claim by deleting Root `/Metadata` and nothing else. Every plan/1–5 run publishes
+claim by deleting Root `/Metadata` and nothing else. Every plan/1–6 run publishes
 `features.json` (`feature-report/5`, with [catalog losses](pdf-support.md#catalog-losses) for each contributing input and output; versions 1–4 stay readable for status) before
 `manifest.json` and `COMPLETE`. A fresh worker
 (`feature_verification`) re-observes every output, fresh or resumed: each page's boxes
 (Media, Crop, Bleed, Trim, Art, with inheritance) and UserUnit must equal the mapped source
-page; plan/2–4 outputs must carry none of the removed or rejected features, dead links, named
+page; plan/2–6 outputs must carry none of the removed or rejected features, dead links, named
 links, or structure references, and their outline must equal the planned outline exactly;
 their optional content must match the planned optional content (#19b.2, see below);
 plan/1 outputs must keep every input feature and the outline, except the PDF/A claim; and
@@ -188,7 +190,7 @@ with "run identity differs"); `iceshelf-capture status` still reports completed 
 their `feature-report/1`. The process boundary below is required before upload operation; broader
 PDF-feature fidelity checks remain future work.
 
-Optional content in plan/2–4 (#19b.2): the isolated
+Optional content in plan/2–6 (#19b.2): the isolated
 inventory walks every place a page can reference a layer (content `/Properties`, Form XObjects
 recursively, annotation appearances in every state, patterns, shadings, soft masks, Type 3 font
 resources, `/OC` on annotations and XObjects, membership dictionaries with `/OCGs` and `/VE`,
@@ -204,7 +206,7 @@ every reference site (a page-relative path through resource names, annotation in
 appearance state) to its group or membership dictionary, so swapping layers between sites is
 detected; the fresh worker's digest must equal the planned one.
 
-AcroForm fields in plan/2–4 (#19b.3): the isolated
+AcroForm fields in plan/2–6 (#19b.3): the isolated
 inventory records digest-only form evidence (per terminal field the partial-name digests, the
 effective inherited type, flags, value, default, `/DA`, `/Opt`, `/Q`, `/MaxLen`, and its widgets
 with page, position among the page's widgets, `/Rect`, `/F`, `/AS`, appearance and `/MK`
@@ -294,7 +296,8 @@ Deskew execution follows the S1c.4 contract: detection is #12a and
 produces observations; only an explicit plan changes output pages. A `layout/2` reference
 such as `1:3@180~-1.25+copy` carries a signed deskew angle in **clockwise degrees as the page
 is displayed**; `layout/1`, `plan/3`, and `manifest/3` keep working unchanged, and a `layout/2`
-always composes to a `plan/4`, or to a `plan/5` when a page is fitted (see below); zero angles are allowed and behave like plan/3.
+composes to `plan/4` without fitting or `plan/5` or `plan/6` with fitting (see below).
+Zero angles are allowed and behave like plan/3.
 
 Rendering, `RasterGeometry.crop_box`, and the deskew geometry use the visible region, the
 CropBox intersected with the MediaBox, as viewers display it (#19); a CropBox inside the
@@ -343,12 +346,12 @@ the rendered luminance, and a pixel is foreground when it is at least 60 gray le
 than that level (a light-gray margin note) or its channel spread max(R,G,B) − min(R,G,B)
 reaches 40 (a colored stamp). A page whose estimated paper level is darker than 200 has no
 clear paper; its deskew is rejected with the `uncertain_paper` reason instead of being
-judged on an unreliable foreground. The check maps, per raster row, only the row's first
-and last foreground pixel through the matrix: the row's ink lies on the segment between the
-two transformed endpoints, and the expanded CropBox is convex, so both endpoints inside prove
-the whole row inside. A documented 2 pt tolerance covers raster quantization (one pixel is
-0.48 pt). Rejection is an error naming the page reference and the reason; the check reports
-the worst-case margin per page.
+judged on an unreliable foreground. For each raster row, the check maps the four outer
+corners of the rectangle spanning the first through the last foreground pixel. The expanded
+CropBox is convex. If all four corners lie inside it, so does every pixel center that fresh
+verification samples in that row. A 2 pt tolerance covers raster quantization (one pixel
+is 0.48 pt). The check reports the worst margin per page. A rejection names the page
+reference and the reason.
 
 Apply re-runs the same check against the exact staged inputs. Fresh `deskew_verify` also
 independently rejects an annotated source page with `OUTPUT_INVALID`, including malformed
@@ -370,7 +373,9 @@ within a Chebyshev neighborhood of 2 pixels (one pixel is 0.48 pt) plus the rend
 placement bound `ceil((|cos| + |sin|) * (width + height) / 512)` of the derivative raster
 (#207): 4 pixels on a small test page, 8 pixels (3.8 pt) on A4 and 14 on A2 at small angles.
 Measured drift stayed at least 2.1 pixels inside that radius for A5 to A2, angles up to 10
-degrees, all four `/Rotate` values, and the 0.98 fit scale. The wider radius costs local hole
+degrees, all four `/Rotate` values, and the 0.98 fit scale. At 2.2 degrees on A4 the radius
+is 9 pixels. [Render tests](../tests/test_deskew_render_drift.py) at scales 0.95 and 0.90
+check both intact and missing ink with that same radius. The wider radius costs local hole
 sensitivity: a lost area narrower than about twice the radius is not seen by the
 neighborhood, and only the 99% share bounds smaller losses; the band within 2 pt of the
 edge is neither required nor counted, because rendering clips it on both sides (#136,
@@ -388,45 +393,51 @@ content), so a pure rotation rarely stays within the 2 pt tolerance. Owner decis
 2026-10-27: compose fits. `deskew_matrix(degrees, crop_box, scale=1.0)` is the rotation times
 a uniform scale about the CropBox center, quantized once like before (scale 1 reproduces the
 plan/4 matrix byte for byte). In the `deskew_check` worker, compose requests the fit
-(`fit_scale`): per deskewed occurrence it takes the same row-endpoint foreground points as the
+(`fit_scale`): per deskewed occurrence it takes the same outer corners as the
 truncation check, computes the closed-form largest scale at which every point stays within
 `CROP_TOLERANCE_PT` of the CropBox (each CropBox edge bounds the scale linearly), rounds it
 **down** to four decimals, and re-checks with the exact written matrix, stepping down one
-quantum if the six-decimal coefficient rounding made it miss. The scale is 1 when the pure
-rotation already fits, and never below `MIN_FIT_SCALE` = 0.98: a page that would need less is
-rejected with the existing `truncation` reason, and the reported overshoot is the one at 0.98.
-The page size, the boxes, and the original streams stay untouched; there is no clipping and no
-box enlargement, and the single `cm` wrapper keeps the operation lossless.
+quantum if the six-decimal coefficient rounding made it miss. If the CropBox extends beyond
+the MediaBox, the worker checks each candidate against the visible intersection while
+keeping the declared CropBox center as the pivot.
 
-The scale is bound in the plan. `plan/5` is `plan/4` plus a per-occurrence `deskew_scale`
-(default 1; `[0.98, 1]` at four decimals; a value below 1 requires a nonzero `deskew_degrees`)
-and `manifest/5` adds `scale` to the deskew record. Compose emits `plan/5` only when at least
-one occurrence needs a scale below 1 (every occurrence of that plan then carries its own
-scale); every other composition stays the byte-identical `plan/4`/`manifest/4`, so existing
-artifacts and digests do not change. The plan digest covers the scale, so an edited scale is a
-digest mismatch; Apply (`deskew_check` without `fit_scale`) re-checks the page with exactly the
-bound scale, rejecting a scale that does not fit, and the fresh `deskew_verify` expects the
-wrapper written with the bound scale, so an edited or non-fitting scale cannot be applied or
-verified. The digest is not a signature: Apply proves that the bound scale is lossless, not
-that it is the largest fitting one; a client that rebinds a smaller scale only shrinks the page
-further, it cannot lose ink (the same holds for `deskew_degrees` in plan/4).
+Since 0.2.0a3 (#49), `create_batch_plan` validates `min_fit_scale` before starting a worker
+and passes it to `deskew_check`. The default 0.95 allows a 5 % reduction. The hard range is
+[0.90, 1] with at most four decimals. A floor of 1 permits pure rotation only. Both searches
+keep scale 1 whenever possible and report `truncation` with the overshoot at the configured
+floor if no allowed scale fits. The page size, boxes and original streams stay untouched.
+The single lossless `cm` wrapper adds no clipping and enlarges no box.
+
+The smallest actual scale selects the schema pair. With no reduction the pair remains
+`plan/4` and `manifest/4`. Scales in [0.98, 1) use `plan/5` and `manifest/5`. Any scale
+below 0.98 selects `plan/6` and `manifest/6` for the entire batch. Both fitted schemas bind
+`deskew_scale` on every occurrence (default 1, below 1 only with nonzero `deskew_degrees`)
+and record `scale` on each deskewed manifest page. The caller's floor stays out of the
+artifacts, preserving existing digests. Newly written manifests still identify the actual
+package version and hash the output PDF, whose document ID can vary between runs.
+
+Changing a scale invalidates the plan digest. Apply (`deskew_check` without `fit_scale`)
+checks the bound scale against the source, and `deskew_verify` independently verifies the
+wrapper and the mapped foreground. A client can recompute the digest with a smaller scale.
+Apply accepts it only within the schema bounds and after the same losslessness checks.
+The choice of the largest fitting scale belongs to Compose.
 Provenance checks the record's `scale` against the plan occurrence and reproduces the matrix
-with it. `plan_io`, status, journal (`plan/5`), the CLI discriminator, and textlayer planning
-accept plan/5 and manifest/5. The text-layer pages keep the `textlayer-plan/4` record shape
+with it. `plan_io`, status, journal, the CLI discriminator, and textlayer planning
+support both fitted schema pairs. The text-layer pages keep the `textlayer-plan/4` record shape
 (angle, matrix, P/S hashes); the matrix already contains the scale, and the run binding
-covers the full manifest/5 record.
+covers the full manifest record.
 
 Compose collects all rejected pages: `DeskewRejectedError(CaptureError)` carries
 `rejected: tuple[RejectedDeskew, ...]` with the layout reference, the 1-based output and page
 index, and the reason code (`page_class`, `unbalanced`, `uncertain_paper`, `truncation`,
 `annotations`). This adds a rejection reason without changing the exception shape, CLI exit
-codes, plan/5, manifest/5, or deskew mapping. Per-occurrence fallback removes only the rejected
+codes, or deskew mapping. Per-occurrence fallback removes only the rejected
 occurrences' `~DEG` suffixes before recomposing, retaining rotation and copy markers. The
 message names the first rejected page with today's wording plus the count of further ones and
 contains no file paths, so the CLI output stays readable and a caller can drop the deskew on
 exactly the listed pages. Other errors stay plain `CaptureError`.
 
-`iceshelf-capture textlayer` accepts plan/4 and plan/5 runs: a run whose manifest/4 carries any deskew record
+`iceshelf-capture textlayer` accepts plan/4–6 runs. A run whose manifest carries any deskew record
 plans as the additive `textlayer-plan/4` (pages carry their deskew record), and textlayer-
 plan/2 and /3 stay byte-identical to their pre-deskew serialization so historical
 artifacts keep their digests. Planning maps each OCR quad through the deskew matrix in
@@ -434,7 +445,7 @@ artifacts keep their digests. Planning maps each OCR quad through the deskew mat
 lands on the deskewed ink; the middle-streams rule already compares with the run output
 page, whose digest covers the wrapper. Apply publishes the matching `textlayer-manifest/4`.
 Before mapping any quad, planning validates the manifest's deskew provenance: the angle
-must match the plan/4 occurrence, and a fresh `deskew_provenance` worker checks the run
+must match the plan occurrence, and a fresh `deskew_provenance` worker checks the run
 output pages themselves — the exact wrapper streams must hash to the record's P/S
 SHA-256, and the effective CropBox with the record's angle must reproduce the recorded
 matrix and its written wrapper. `iceshelf-capture propose` turns confident `skew` observations into `~DEG` suffixes on
@@ -457,9 +468,9 @@ Evidence rules shared by `iceshelf-capture status` and `--resume`:
 - `complete` requires plan, receipt, and manifest to belong to the same family (organization
   or text-layer), the manifest schema to pair with the bound plan schema, and its
   plan-derived provenance to agree: ordered sources, outputs, occurrences, output page numbers,
-  rotation deltas, copy markers, and exclusions (including reasons). For plan/3–5, batch
-  `input_id` is also compared on pages and exclusions. For plan/4–5 it also
-  requires deskew angles, and for plan/5 fit scales; unskewed occurrences have no deskew
+  rotation deltas, copy markers, and exclusions (including reasons). For plan/3–6, batch
+  `input_id` is also compared on pages and exclusions. For plan/4–6 it also
+  requires deskew angles, and for plan/5–6 fit scales; unskewed occurrences have no deskew
   record. Observed rotations, source page numbers, deskew matrices, and P/S hashes are not
   re-derived by status. Disagreement blocks with `complete_invalid`, including pre-journal
   runs. Text-layer runs retain their separate metadata comparison.
@@ -524,7 +535,7 @@ Fresh journal sequences (S = staged, P = published) are:
 
 - plan/1 and plan/2: `started`, S(result.pdf), P(result.pdf), S(plan.json), P(plan.json),
   S(manifest.json), P(manifest.json), S(COMPLETE), P(COMPLETE), `complete`.
-- plan/3: `started`, S(result-1.pdf) … S(result-N.pdf), P(result-1.pdf) … P(result-N.pdf),
+- plan/3–6: `started`, S(result-1.pdf) … S(result-N.pdf), P(result-1.pdf) … P(result-N.pdf),
   S(plan.json), P(plan.json), S(manifest.json), P(manifest.json), S(COMPLETE), P(COMPLETE),
   `complete`.
 

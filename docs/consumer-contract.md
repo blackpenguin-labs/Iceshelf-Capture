@@ -42,12 +42,12 @@ underscore) is internal and may change in any release.
 | `iceshelf_capture.diagnostics` | `error_report`, `ErrorReport` | The `error/1` report of any exception a supported operation raised |
 | `iceshelf_capture.limits` | `IsolationMode` | Type of the `isolation` argument |
 | `iceshelf_capture.batch_compose` | `create_batch_plan`, `load_layout` | Compose a multi-input plan from PDFs and a layout |
-| `iceshelf_capture.batch_execution` | `apply_batch_plan` | Apply or resume a `plan/3`–`plan/5` run |
+| `iceshelf_capture.batch_execution` | `apply_batch_plan` | Apply or resume a `plan/3`–`plan/6` run |
 | `iceshelf_capture.status` | `run_status`, `RunStatus` | Read-only state of a run directory (`status/1`) |
 | `iceshelf_capture.readiness` | `check_readiness` | Readiness of the conditions Capture owns (`readiness/1`), see [Readiness](#readiness) |
 | `iceshelf_capture.models_readiness` | `Readiness`, `ReadinessCheck`, `CheckName`, `ReadinessReason`, `READINESS_CHECKS`, `READINESS_REASONS` | The `readiness/1` report and its check and reason vocabularies |
 | `iceshelf_capture.models` | `Inventory`, `Plan`, `PlanV2`, `Manifest`, `ManifestV2` | Single-input contracts |
-| `iceshelf_capture.models_batch` | `Layout`, `LayoutV2`, `PlanV3`, `PlanV4`, `PlanV5`, `ManifestV3`, `ManifestV4`, `ManifestV5`, `CompletionV2` | Batch contracts and the group receipt |
+| `iceshelf_capture.models_batch` | `Layout`, `LayoutV2`, `PlanV3`, `PlanV4`, `PlanV5`, `PlanV6`, `ManifestV3`, `ManifestV4`, `ManifestV5`, `ManifestV6`, `CompletionV2` | Batch contracts and the group receipt |
 | `iceshelf_capture.feature_policy` | `check_features` | Apply the rewrite or composition policy to the observed source features |
 | `iceshelf_capture.models_features` | `DocumentFeatures`, `DocumentFeaturesV4`, `FeatureReport`, `FeatureReportV1`, `FeatureReportV2`, `FeatureReportV3`, `FeatureReportV5` | Source-bound observations and the run's `features.json` report |
 | `iceshelf_capture.recognition` | `recognize_pdf` | Codes, zones, OCR, and geometry observations |
@@ -337,7 +337,7 @@ empty:
 {
   "schema_version": "readiness/1",
   "status": "not_ready",
-  "package_version": "0.2.0a2",
+  "package_version": "0.2.0a3",
   "checks": [
     {"check": "isolation", "target": null, "status": "failed", "reason": "isolation_unavailable"},
     {"check": "pdfium", "target": null, "status": "skipped", "reason": "no_worker_result"},
@@ -412,6 +412,19 @@ tables below against the code.
   run is finished before the pin moves, or abandoned in favor of a new run.
 - Supported Python versions, native dependency versions, and isolation prerequisites are in
   [Runtime compatibility](compatibility.md).
+
+### Deskew fitting in 0.2.0a3
+
+`create_batch_plan(paths, layout, min_fit_scale=0.95)` allows a uniform reduction of up
+to 5 % for deskew. The hard range is [0.90, 1] with at most four decimals. Invalid values
+raise `CaptureError` before any worker starts. Use 1 for pure rotation or 0.98 for the
+0.2.0a2 limit. A page that still cannot fit reports `truncation`.
+
+Before upgrading, accept `plan/6` and `manifest/6`. Compose selects them only when at
+least one occurrence needs a scale below 0.98. A smaller reduction keeps `plan/5` and
+`manifest/5`, and pure rotation keeps `plan/4` and `manifest/4`. Existing artifacts stay
+readable and plan digests are unchanged. Apply verifies the scale stored in the plan
+without consulting the caller's setting. See [deskew fitting](architecture.md#fit-instead-of-reject-71).
 
 ### Migrating feature inspection to 0.1.0a22
 

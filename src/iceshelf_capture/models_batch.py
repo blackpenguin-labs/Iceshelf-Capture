@@ -1,4 +1,4 @@
-"""Versioned contracts for multi-input Split/Merge: layout/1-2, plan/3-5, and manifest/3-5."""
+"""Versioned contracts for multi-input Split/Merge: layout/1-2, plan/3-6, and manifest/3-6."""
 
 import math
 from typing import Annotated, Literal
@@ -14,6 +14,7 @@ OutputId = Annotated[str, StringConstraints(pattern=r"^output-[1-9][0-9]*$")]
 PageInstanceId = Annotated[str, StringConstraints(pattern=r"^input-[1-9][0-9]*:page:[1-9][0-9]*$")]
 OccurrenceId = Annotated[str, StringConstraints(pattern=r"^output-[1-9][0-9]*:page:[1-9][0-9]*$")]
 Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+V5_MIN_FIT_SCALE = 0.98
 Rotation = Literal[0, 90, 180, 270]
 
 # Human page reference in a layout: "INPUT:PAGE", optional "@DEGREES", optional "+copy".
@@ -133,18 +134,28 @@ class PlanV4(PlanV3):
     outputs: tuple[OutputDocumentV4, ...] = Field(min_length=1)
 
 
-class OccurrenceV5(OccurrenceV4):
-    """plan/5 occurrence: plan/4 plus the fit scale (1 = pure rotation, no scaling)."""
+class OccurrenceV6(OccurrenceV4):
+    """plan/6 occurrence: plan/4 plus the fit scale (1 = pure rotation, no scaling)."""
 
     deskew_scale: float = 1.0
 
     @model_validator(mode="after")
-    def _bounded_scale(self) -> "OccurrenceV5":
+    def _bounded_scale(self) -> "OccurrenceV6":
         if not deskew.valid_scale(self.deskew_scale):
-            raise ValueError("deskew_scale must lie within [0.98, 1] at four decimals.")
+            raise ValueError("deskew_scale must lie within [0.90, 1] at four decimals.")
         if self.deskew_scale != 1.0 and not self.deskew_degrees:
             raise ValueError("deskew_scale below 1 requires a nonzero deskew_degrees.")
         return self
+
+
+class OccurrenceV5(OccurrenceV6):
+    """The original fitted schema retains its narrower scale bound."""
+
+    deskew_scale: float = Field(default=1.0, ge=V5_MIN_FIT_SCALE)
+
+
+class OutputDocumentV6(OutputDocumentV4):
+    pages: tuple[OccurrenceV6, ...] = Field(min_length=1)
 
 
 class OutputDocumentV5(OutputDocumentV4):
@@ -156,6 +167,16 @@ class PlanV5(PlanV4):
 
     schema_version: Literal["plan/5"] = "plan/5"
     outputs: tuple[OutputDocumentV5, ...] = Field(min_length=1)
+
+
+class PlanV6(PlanV4):
+    """plan/6 permits fitted occurrences below the plan/5 floor."""
+
+    schema_version: Literal["plan/6"] = "plan/6"
+    outputs: tuple[OutputDocumentV6, ...] = Field(min_length=1)
+
+
+BatchPlan = PlanV3 | PlanV4 | PlanV5 | PlanV6
 
 
 class AppliedOccurrence(Record):
@@ -200,16 +221,22 @@ class DeskewRecord(Record):
         return self
 
 
-class DeskewRecordV5(DeskewRecord):
-    """Deskew provenance in manifest/5: manifest/4's record plus the fit scale."""
+class DeskewRecordV6(DeskewRecord):
+    """Deskew provenance in manifest/6: manifest/4's record plus the fit scale."""
 
     scale: float
 
     @model_validator(mode="after")
-    def _bounded_scale(self) -> "DeskewRecordV5":
+    def _bounded_scale(self) -> "DeskewRecordV6":
         if not deskew.valid_scale(self.scale):
-            raise ValueError("Deskew scale must lie within [0.98, 1] at four decimals.")
+            raise ValueError("Deskew scale must lie within [0.90, 1] at four decimals.")
+        if self.scale < 1 and not self.degrees:
+            raise ValueError("Deskew scale below 1 requires a nonzero angle.")
         return self
+
+
+class DeskewRecordV5(DeskewRecordV6):
+    scale: float = Field(ge=V5_MIN_FIT_SCALE)
 
 
 class ManifestV3(Record):
@@ -246,6 +273,14 @@ class OutputResultV5(OutputResultV4):
     pages: tuple[AppliedDeskewOccurrenceV5, ...] = Field(min_length=1)
 
 
+class AppliedDeskewOccurrenceV6(AppliedDeskewOccurrence):
+    deskew: DeskewRecordV6 | None = None
+
+
+class OutputResultV6(OutputResultV4):
+    pages: tuple[AppliedDeskewOccurrenceV6, ...] = Field(min_length=1)
+
+
 class ManifestV4(ManifestV3):
     """manifest/4: manifest/3 plus per-occurrence angle, matrix, and P/S SHA-256."""
 
@@ -258,6 +293,16 @@ class ManifestV5(ManifestV4):
 
     schema_version: Literal["manifest/5"] = "manifest/5"
     outputs: tuple[OutputResultV5, ...] = Field(min_length=1)
+
+
+class ManifestV6(ManifestV4):
+    """manifest/6 records the plan/6 fit scale in every deskew record."""
+
+    schema_version: Literal["manifest/6"] = "manifest/6"
+    outputs: tuple[OutputResultV6, ...] = Field(min_length=1)
+
+
+BatchManifest = ManifestV3 | ManifestV4 | ManifestV5 | ManifestV6
 
 
 class CompletionV2(Record):

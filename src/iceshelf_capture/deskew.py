@@ -23,9 +23,10 @@ MIN_LAYOUT_DEGREES = 0.01
 MIN_PROPOSAL_DEGREES = 0.3
 MAX_PROPOSAL_DEGREES = 10.0
 # Fit (#71): a page whose rotated foreground would leave the CropBox is rotated and
-# uniformly scaled down about the CropBox center, at most to MIN_FIT_SCALE (2 % smaller).
+# uniformly scaled about the CropBox center, down to the caller's floor.
 # The scale is quantized to SCALE_DECIMALS and rounded down, so the written matrix fits.
-MIN_FIT_SCALE = 0.98
+DEFAULT_MIN_FIT_SCALE = 0.95
+HARD_MIN_FIT_SCALE = 0.90
 SCALE_DECIMALS = 4
 # Truncation check and ink verification render at these fixed DPIs; a pixel is 0.48 pt.
 CHECK_DPI = 150.0
@@ -77,10 +78,10 @@ def format_suffix_degrees(value: float) -> str:
 
 
 def valid_scale(value: float) -> bool:
-    """True for a finite fit scale in [MIN_FIT_SCALE, 1] at ``SCALE_DECIMALS`` precision."""
+    """True for a finite fit scale in the hard range at ``SCALE_DECIMALS`` precision."""
     return (
-        math.isfinite(value)
-        and MIN_FIT_SCALE <= value <= 1.0
+        type(value) in (float, int)
+        and HARD_MIN_FIT_SCALE <= value <= 1.0
         and value == round(value, SCALE_DECIMALS)
     )
 
@@ -194,19 +195,25 @@ def _scale_bound(degrees: float, crop_box: CropBox, points: Sequence[tuple[float
 
 
 def fit_scale(
-    degrees: float, crop_box: CropBox, points: Sequence[tuple[float, float]]
+    degrees: float,
+    crop_box: CropBox,
+    points: Sequence[tuple[float, float]],
+    min_fit_scale: float = DEFAULT_MIN_FIT_SCALE,
 ) -> tuple[float, float]:
-    """The largest quantized scale in [MIN_FIT_SCALE, 1] that fits, and its worst margin.
+    """The largest quantized scale in [min_fit_scale, 1] that fits, and its worst margin.
 
     ``points`` are the user-space foreground points the transformed page must keep within
     ``CROP_TOLERANCE_PT`` of the CropBox. The result is 1 when the pure rotation fits,
     otherwise the closed-form bound rounded down to ``SCALE_DECIMALS`` and re-checked with
     the exact written matrix (stepping down one quantum if its rounding made it miss).
-    When even ``MIN_FIT_SCALE`` does not fit, that scale is returned with its (too
+    When even ``min_fit_scale`` does not fit, that scale is returned with its (too
     negative) margin, so the caller rejects the page with the measured overshoot. Margins
     are compared at three decimals, as Apply compares them, so a page Apply accepts as a
     pure rotation stays scale 1 (and plan/4) here.
     """
+
+    if not valid_scale(min_fit_scale):
+        raise ValueError("Invalid min_fit_scale.")
 
     def worst(scale: float) -> float:
         matrix = deskew_matrix(degrees, crop_box, scale)
@@ -217,14 +224,14 @@ def fit_scale(
         return 1.0, margin
     quantum = 10**SCALE_DECIMALS
     step = math.floor(min(_scale_bound(degrees, crop_box, points), 1.0) * quantum)
-    floor_step = round(MIN_FIT_SCALE * quantum)
+    floor_step = round(min_fit_scale * quantum)
     while step >= floor_step:
         scale = step / quantum
         margin = worst(scale)
         if margin >= -CROP_TOLERANCE_PT:
             return scale, margin
         step -= 1
-    return MIN_FIT_SCALE, worst(MIN_FIT_SCALE)
+    return min_fit_scale, worst(min_fit_scale)
 
 
 def rejection_reason(reason: str | None, degrees: float, scale: float, margin: float | None) -> str:

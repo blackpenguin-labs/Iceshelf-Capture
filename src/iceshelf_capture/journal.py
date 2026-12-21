@@ -39,6 +39,7 @@ class Started(Record):
         "plan/3",
         "plan/4",
         "plan/5",
+        "plan/6",
         "textlayer-plan/1",
         "textlayer-plan/2",
         "textlayer-plan/3",

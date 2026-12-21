@@ -138,7 +138,10 @@ def test_cli_apply_locations_are_resolved_against_the_input_model(tmp_path, plan
 def test_cli_apply_unknown_tag_lists_only_the_schemas_own_tags(tmp_path):
     result, out = apply_plan_text(tmp_path, json.dumps({"schema_version": f"plan/{TAG}"}))
     assert_rejected(result, out, TAG)
-    assert "union_tag_invalid (expected plan/1, plan/2, plan/3, plan/4, plan/5)" in result.stderr
+    assert (
+        "union_tag_invalid (expected plan/1, plan/2, plan/3, plan/4, plan/5, plan/6)"
+        in result.stderr
+    )
 
 
 def test_cli_apply_malformed_json_does_not_echo_the_value(tmp_path):

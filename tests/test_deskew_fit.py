@@ -7,6 +7,7 @@ import pikepdf
 import pytest
 from deskew_fixtures import SKEW, center_block, corner_note, image_page
 from PIL import Image
+from pydantic import ValidationError
 from test_deskew_apply import layout, scan_bytes, sheet
 
 from corpus.scansim import Distortion, simulate
@@ -88,9 +89,27 @@ def test_edge_foreground_is_fitted_into_a_plan_5(fitted):
     assert fitted.schema_version == "plan/5"
     occurrence = fitted.outputs[0].pages[0]
     assert occurrence.deskew_degrees == DEGREES
-    assert deskew.MIN_FIT_SCALE <= occurrence.deskew_scale < 1.0
+    assert 0.98 <= occurrence.deskew_scale < 1.0
     assert occurrence.deskew_scale == round(occurrence.deskew_scale, deskew.SCALE_DECIMALS)
     assert parse_plan(fitted.model_dump_json().encode()) == fitted
+
+
+def test_historical_floor_keeps_the_stored_version_5_bounds(edge, fitted, tmp_path):
+    plan = create_batch_plan([edge], layout(DEGREES), min_fit_scale=0.98)
+    assert plan.model_dump_json() == fitted.model_dump_json()
+    out = tmp_path / "run"
+    apply_batch_plan(plan, [edge], out)
+    assert parse_plan((out / "plan.json").read_bytes()) == plan
+    raw = (out / "manifest.json").read_bytes()
+    manifest = ManifestV5.model_validate_json(raw)
+    assert manifest.outputs[0].pages[0].deskew.scale == plan.outputs[0].pages[0].deskew_scale
+    assert run_status(out).state == "complete"
+
+    changed = json.loads(raw)
+    changed["outputs"][0]["pages"][0]["deskew"]["scale"] = 0.96
+    with pytest.raises(ValidationError) as caught:
+        ManifestV5.model_validate_json(json.dumps(changed))
+    assert caught.value.errors()[0]["loc"] == ("outputs", 0, "pages", 0, "deskew", "scale")
 
 
 def test_the_pure_rotation_plan_of_the_same_page_is_still_rejected_by_apply(edge, fitted, tmp_path):
@@ -195,7 +214,7 @@ def test_page_needing_more_than_two_percent_stays_rejected(tmp_path):
     path = tmp_path / "corner.pdf"
     path.write_bytes(image_page(lambda image: (center_block(image), corner_note(image))))
     with pytest.raises(CaptureError) as excinfo:
-        create_batch_plan([path], layout(SKEW))
+        create_batch_plan([path], layout(SKEW), min_fit_scale=0.98)
     message = str(excinfo.value)
     assert "1:1~2.50" in message and "scaling it to 0.98" in message
     assert "pt outside the CropBox" in message

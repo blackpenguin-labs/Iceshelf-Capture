@@ -5,13 +5,20 @@ from typing import Annotated, Literal
 
 from pydantic import Field, TypeAdapter, model_validator
 
+from iceshelf_capture import deskew
 from iceshelf_capture.batch_planning import MAX_INPUTS, MAX_OUTPUTS
 from iceshelf_capture.errors import IsolationCode, OutputCheck, WorkerFailureKind
 from iceshelf_capture.geometry import RasterGeometry
 from iceshelf_capture.limits import DEFAULT_LIMITS, MAX_DPI, IsolationMode, WorkerLimits
 from iceshelf_capture.models import Inventory, ProcessingPlan, Record
 from iceshelf_capture.models_annotation import PageAnnotationReferences
-from iceshelf_capture.models_batch import DeskewRecord, DeskewRecordV5, PlanV3, PlanV4, PlanV5
+from iceshelf_capture.models_batch import (
+    BatchPlan,
+    DeskewRecord,
+    DeskewRecordV5,
+    DeskewRecordV6,
+    PlanV4,
+)
 from iceshelf_capture.models_blank import InkSet
 from iceshelf_capture.models_features import DocumentFeaturesV4, FeatureRemoval
 from iceshelf_capture.models_form import FormEvidence, form_digest
@@ -90,7 +97,7 @@ class WorkerRequest(Record):
     output_path: str | None = None
     plan: ProcessingPlan | None = None
     expected_inventory: Inventory | None = None
-    batch_plan: PlanV3 | PlanV4 | PlanV5 | None = None
+    batch_plan: BatchPlan | None = None
     # The field cap is the deskew_verify combined maximum: every composition source
     # plus every derivative output in one request. Each operation bounds its own
     # count (batch transform/deskew check: the plan inputs; deskew verification:
@@ -105,12 +112,15 @@ class WorkerRequest(Record):
     # textlayer-plan/4 outputs carry per-page deskew provenance; /1-/3 outputs do not.
     layer_output: LayerOutput | LayerOutputV4 | None = None
     font_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None
-    # deskew_provenance: the manifest/4 records of the plan's deskewed occurrences, in
-    # plan order; the worker checks them against the run output pages.
-    deskew_records: tuple[DeskewRecord | DeskewRecordV5, ...] = Field(default=(), max_length=5000)
+    # Keep both fitted record types explicit so serialization preserves scale for
+    # either schema. The worker checks these records against run pages in plan order.
+    deskew_records: tuple[DeskewRecordV5 | DeskewRecordV6 | DeskewRecord, ...] = Field(
+        default=(), max_length=5000
+    )
     # deskew_check only: compute the fit scale of each deskewed occurrence (compose) instead
     # of validating the scale the plan binds (Apply).
     fit_scale: bool = False
+    min_fit_scale: float = deskew.DEFAULT_MIN_FIT_SCALE
     # readiness only: the OCR languages whose data and Tesseract initialization are checked.
     ocr_languages: tuple[Language, ...] = Field(default=(), max_length=MAX_OCR_LANGUAGES)
     test_operation: TestOperation | None = None
@@ -209,6 +219,10 @@ class WorkerRequest(Record):
             raise ValueError("Unexpected batch transform fields.")
         if self.operation != "deskew_provenance" and self.deskew_records:
             raise ValueError("Unexpected deskew records.")
+        if not deskew.valid_scale(self.min_fit_scale) or (
+            not self.fit_scale and self.min_fit_scale != deskew.DEFAULT_MIN_FIT_SCALE
+        ):
+            raise ValueError("Invalid deskew fit floor.")
         if self.fit_scale and (
             self.operation != "deskew_check"
             or any(
@@ -335,6 +349,8 @@ class DeskewPageResult(Record):
             raise ValueError("Only a rejected deskew carries a reason.")
         if not self.accepted and self.margin_pt is not None and self.reason != "truncation":
             raise ValueError("Only the truncation rejection measures a margin.")
+        if not deskew.valid_scale(self.scale):
+            raise ValueError("Invalid deskew scale.")
         values = (self.degrees, self.scale, self.margin_pt, *self.matrix, *self.crop_box)
         if any(isinstance(v, bool) or v is not None and not math.isfinite(v) for v in values):
             raise ValueError("Deskew geometry must be finite.")

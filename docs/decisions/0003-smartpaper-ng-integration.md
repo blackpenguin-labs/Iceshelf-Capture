@@ -115,6 +115,18 @@ them (0.1.0a7); text-layer schemas are unchanged. A rejected layout/2 raises
 `unbalanced`, `uncertain_paper`, `truncation`, so SmartPaper NG can drop the deskew only on
 those pages and plan again. Details: [architecture](../architecture.md#fit-instead-of-reject-71).
 
+Amendment 2026-12-21 (#49, owner decision). The host can set `min_fit_scale` at Compose.
+The default changes from 0.98 to 0.95 so a scan with edge shadows and about 2 degrees of
+skew can be straightened. The hard range [0.90, 1] is an owner decision of 2026-12-21.
+The floor accepts up to four decimal places. A value of 1 allows
+pure rotation only. The existing foreground test, CropBox pivot, lossless wrapper and
+`truncation` rejection at the selected floor remain in force.
+
+A scale below 0.98 violates the original bounds, so it requires `plan/6` and `manifest/6`.
+Hosts must accept both versions before upgrading. Smaller reductions still use `plan/5` and
+`manifest/5`, and pure rotation keeps `plan/4` and `manifest/4`. Only the chosen scale is
+bound in each fitted occurrence. Apply verifies that scale independently of the host setting.
+
 Amendment (#159, fail-closed deskew annotations): nonzero deskew now rejects every nonempty
 or malformed `/Annots` before classification or fitting, regardless of annotation subtype;
 only an absent key or an empty array passes. Page-stream wrappers do not transform annotation

@@ -25,10 +25,10 @@ from iceshelf_capture.core import (
 )
 from iceshelf_capture.diagnostics import error_report
 from iceshelf_capture.models import ProcessingPlan
-from iceshelf_capture.models_batch import PlanV3, PlanV4, PlanV5
+from iceshelf_capture.models_batch import BatchPlan, PlanV3
 
 apply_plan_adapter = TypeAdapter(
-    Annotated[ProcessingPlan | PlanV3 | PlanV4 | PlanV5, Field(discriminator="schema_version")]
+    Annotated[ProcessingPlan | BatchPlan, Field(discriminator="schema_version")]
 )
 
 app = typer.Typer(
@@ -243,7 +243,7 @@ def plan_create_command(
 def apply_command(
     plan_file: Annotated[Path, typer.Argument(help="Explicitly selected plan JSON.")],
     input_path: Annotated[
-        list[Path], typer.Option("--input", help="Originals in plan order; repeat for plan/3.")
+        list[Path], typer.Option("--input", help="Originals in plan order. Repeat for batch plans.")
     ],
     output_dir: Annotated[Path, typer.Option("--output-dir", help="New result directory.")],
     isolation: IsolationOption = None,

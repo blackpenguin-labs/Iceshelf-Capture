@@ -88,7 +88,7 @@ def test_edge_foreground_is_fitted_into_a_plan_5(fitted):
     assert fitted.schema_version == "plan/5"
     occurrence = fitted.outputs[0].pages[0]
     assert occurrence.deskew_degrees == DEGREES
-    assert deskew.MIN_FIT_SCALE <= occurrence.deskew_scale < 1.0
+    assert 0.98 <= occurrence.deskew_scale < 1.0
     assert occurrence.deskew_scale == round(occurrence.deskew_scale, deskew.SCALE_DECIMALS)
     assert parse_plan(fitted.model_dump_json().encode()) == fitted
 
@@ -195,7 +195,7 @@ def test_page_needing_more_than_two_percent_stays_rejected(tmp_path):
     path = tmp_path / "corner.pdf"
     path.write_bytes(image_page(lambda image: (center_block(image), corner_note(image))))
     with pytest.raises(CaptureError) as excinfo:
-        create_batch_plan([path], layout(SKEW))
+        create_batch_plan([path], layout(SKEW), min_fit_scale=0.98)
     message = str(excinfo.value)
     assert "1:1~2.50" in message and "scaling it to 0.98" in message
     assert "pt outside the CropBox" in message

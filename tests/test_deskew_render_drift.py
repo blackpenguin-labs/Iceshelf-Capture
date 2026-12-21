@@ -107,9 +107,9 @@ def mask(data):
     return foreground(image)[0], geometry
 
 
-def rendered(scan, degrees, rotation, derivative_scan=None):
+def rendered(scan, degrees, rotation, derivative_scan=None, *, scale=1.0):
     """Source and derivative masks as ``native_deskew._verify_page`` renders them."""
-    matrix = deskew.deskew_matrix(degrees, BOUNDS)
+    matrix = deskew.deskew_matrix(degrees, BOUNDS, scale)
     source_mask, source_geometry = mask(page_bytes(scan))
     derivative = page_bytes(derivative_scan or scan, matrix, rotation)
     derivative_mask, derivative_geometry = mask(derivative)
@@ -143,6 +143,17 @@ def test_the_neighborhood_covers_pdfium_image_placement():
 def test_a_deskewed_full_page_scan_passes_the_gate(scan, degrees, rotation):
     """The angles that failed every /Rotate value with the former 2 px neighborhood."""
     assert gate(rendered(scan, degrees, rotation))
+
+
+@pytest.mark.parametrize("scale", [0.95, 0.90])
+def test_fitted_scan_keeps_the_same_verification_bound_and_detects_loss(scan, scale):
+    pair = rendered(scan, 2.2, 180, scale=scale)
+    assert deskew.verify_neighborhood_px(*pair[2].size, pair[4]) == 9
+    assert gate(pair)
+    whitened = scan.copy()
+    whitened.paste(PAPER, (0, 1500, SCAN_PX[0], 1852))
+    lost = rendered(scan, 2.2, 180, derivative_scan=whitened, scale=scale)[2]
+    assert not gate(pair, lost)
 
 
 @pytest.mark.parametrize("rotation", [0, 90, 180, 270])

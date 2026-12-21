@@ -21,7 +21,7 @@ only; it is not a status board.
 | --- | --- | --- |
 | Plans and Apply | Inventory, versioned plans, reorder, exclusion, multi-input split and merge, explicit page provenance, `COMPLETE` receipts | [Architecture](architecture.md#versioned-contracts), [CLI guide](cli.md) |
 | Runs | Run journal, resume, status, and verification of completed runs | [Recovery](recovery.md) |
-| Recognition | Codes and separators, zones, OCR, the searchable derivative, orientation, and lossless deskew | [CLI guide](cli.md#recognition-ocr-and-geometry) |
+| Recognition | Codes and separators, zones, OCR, the searchable derivative, orientation, and lossless deskew with a configurable fit floor | [CLI guide](cli.md#recognition-ocr-and-geometry) |
 | Isolation | Native work in sandboxed child processes (bubblewrap, seccomp, AppArmor worker profile) | [ADR 0002](decisions/0002-native-work-isolation.md), [deployment isolation](deployment-isolation.md) |
 | Intake | Spool intake, scanner promoter, eSCL pull adapter and request queue, optional e-mail receiver | [CLI guide](cli.md#spool-intake), [producer conformance](producer-conformance.md) |
 | Embedding | Supported imports and commands, stable error codes, readiness checks, a neutral example host | [Consumer contract](consumer-contract.md) |

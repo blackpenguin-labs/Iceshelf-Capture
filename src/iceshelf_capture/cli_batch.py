@@ -5,8 +5,9 @@ from typing import Annotated
 
 import typer
 
+from iceshelf_capture import deskew
 from iceshelf_capture.batch_compose import create_batch_plan, load_layout
-from iceshelf_capture.models_batch import PlanV3
+from iceshelf_capture.models_batch import BatchPlan
 from iceshelf_capture.publication import write_new_json
 
 
@@ -25,11 +26,20 @@ def register(plan_app: typer.Typer) -> None:
         ],
         output: Annotated[Path, typer.Option("--output", help="New plan JSON; never overwritten.")],
         isolation: IsolationOption = None,
+        min_fit_scale: Annotated[
+            float,
+            typer.Option(
+                "--min-fit-scale",
+                help="Deskew floor (0.90 to 1, up to four decimals). Use 1 for rotation only.",
+            ),
+        ] = deskew.DEFAULT_MIN_FIT_SCALE,
     ) -> None:
         mode = _isolation(isolation)
 
-        def action() -> PlanV3:
-            plan = create_batch_plan(inputs, load_layout(layout), isolation=mode)
+        def action() -> BatchPlan:
+            plan = create_batch_plan(
+                inputs, load_layout(layout), isolation=mode, min_fit_scale=min_fit_scale
+            )
             write_new_json(output, plan.model_dump(mode="json"))
             return plan
 

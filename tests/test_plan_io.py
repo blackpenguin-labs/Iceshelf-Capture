@@ -101,7 +101,7 @@ def test_wrong_schema_is_rejected_without_content(plans):
     value["note"] = SECRET
     with pytest.raises(CaptureError) as excinfo:
         parse_plan(json.dumps(value).encode())
-    assert str(excinfo.value) == "Invalid plan file (schema plan/1 to plan/5)."
+    assert str(excinfo.value) == "Invalid plan file (schema plan/1 to plan/6)."
     assert SECRET not in str(excinfo.value)
     assert excinfo.value.__cause__ is None
 
@@ -122,7 +122,7 @@ def test_unknown_field_and_wrong_types_are_rejected_without_content(plans):
 def test_garbage_is_rejected_without_leaking(data):
     with pytest.raises(CaptureError) as excinfo:
         parse_plan(data)
-    assert str(excinfo.value) == "Invalid plan file (schema plan/1 to plan/5)."
+    assert str(excinfo.value) == "Invalid plan file (schema plan/1 to plan/6)."
     assert SECRET not in str(excinfo.value)
 
 

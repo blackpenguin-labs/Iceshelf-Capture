@@ -5,7 +5,7 @@ deskewed occurrence that /Annots is absent or an empty array (otherwise rejectin
 with ``annotations`` before geometry), the page class is ``scanned`` or ``hybrid``, the original
 program is balanced, and no foreground would leave the CropBox when the matrix is
 applied. For compose (``fit_scale``) it first fits the page: the largest scale in
-``[deskew.MIN_FIT_SCALE, 1]`` that keeps the foreground inside the CropBox, re-checked with
+``[min_fit_scale, 1]`` that keeps the foreground inside the CropBox, re-checked with
 the exact written matrix (#71). It reports per-occurrence provenance (matrix, P/S hashes,
 expected page digest) and the truncation margin, so the parent raises the page-naming
 error. ``verify`` is the fresh post-apply verification: exact P and S, middle streams
@@ -39,7 +39,7 @@ from iceshelf_capture.batch_planning import validate_batch_plan
 from iceshelf_capture.deskew import CHECK_DPI, CROP_TOLERANCE_PT
 from iceshelf_capture.errors import CaptureError, output_invalid
 from iceshelf_capture.geometry import pixel_to_point
-from iceshelf_capture.models_batch import DeskewRecordV5, PlanV4, PlanV5
+from iceshelf_capture.models_batch import DeskewRecordV6, PlanV4, PlanV5, PlanV6
 from iceshelf_capture.native_deskew_annotations import _has_annotations, annotated_pages
 from iceshelf_capture.native_deskew_mapping import (
     _check_foreground_inside_crop,
@@ -97,9 +97,9 @@ def _visible_bounds(page: pikepdf.Page) -> tuple[float, float, float, float]:
 
 
 def _fit_visible_scale(
-    degrees: float, bounds, visible, points: list[tuple[float, float]]
+    degrees: float, bounds, visible, points: list[tuple[float, float]], min_fit_scale: float
 ) -> tuple[float, float]:
-    """Largest quantized scale in [MIN_FIT_SCALE, 1] whose recorded matrix stays visible.
+    """Largest quantized scale in [min_fit_scale, 1] whose recorded matrix stays visible.
 
     The recorded matrix is anchored at the declared CropBox (``bounds``) while the
     foreground must stay inside the visible intersection (``visible``), so the closed
@@ -108,13 +108,13 @@ def _fit_visible_scale(
     """
     quantum = 10**deskew.SCALE_DECIMALS
     margin = -math.inf
-    for step in range(quantum, round(deskew.MIN_FIT_SCALE * quantum) - 1, -1):
+    for step in range(quantum, round(min_fit_scale * quantum) - 1, -1):
         scale = step / quantum
         matrix = deskew.deskew_matrix(degrees, bounds, scale)
         margin = round(min(deskew.margin_pt(matrix, visible, point) for point in points), 3)
         if margin >= -CROP_TOLERANCE_PT:
             return scale, margin
-    return deskew.MIN_FIT_SCALE, margin
+    return min_fit_scale, margin
 
 
 def _base_result(item, degrees: float, scale: float, page: pikepdf.Page) -> DeskewPageResult:
@@ -218,10 +218,10 @@ def _annotation_evidence(snapshots, pdfs, resolved):
 
 
 def check(request: WorkerRequest) -> DeskewBatchResult:
-    """Validate every deskewed occurrence of a plan/4 or plan/5 against its staged sources.
+    """Validate every deskewed occurrence of a plan/4 through plan/6 against its staged sources.
 
     With ``request.fit_scale`` (compose) the worker computes the largest scale in
-    ``[MIN_FIT_SCALE, 1]`` at which the foreground fits and re-checks the page with the
+    ``[min_fit_scale, 1]`` at which the foreground fits and re-checks the page with the
     exact matrix of that scale; otherwise (Apply) the plan's own scale is checked as bound.
     """
     plan = request.batch_plan
@@ -287,11 +287,15 @@ def check(request: WorkerRequest) -> DeskewBatchResult:
                     # declared CropBox) inside the visible intersection.
                     if visible == result.crop_box:
                         scale, margin = deskew.fit_scale(
-                            item.deskew_degrees, result.crop_box, points
+                            item.deskew_degrees, result.crop_box, points, request.min_fit_scale
                         )
                     else:
                         scale, margin = _fit_visible_scale(
-                            item.deskew_degrees, result.crop_box, visible, points
+                            item.deskew_degrees,
+                            result.crop_box,
+                            visible,
+                            points,
+                            request.min_fit_scale,
                         )
                     result = _base_result(item, item.deskew_degrees, scale, page)
                 else:
@@ -359,7 +363,7 @@ def verify(request: WorkerRequest) -> EngineVersions:
 
 
 def provenance(request: WorkerRequest) -> EngineVersions:
-    """Validate manifest/4 and /5 deskew provenance against the actual run output pages.
+    """Validate manifest/4 through /6 deskew provenance against the actual run output pages.
 
     For every deskewed occurrence, in plan order: the first and last content streams
     must hash to the record's P/S SHA-256 (with S exactly the deskew suffix), the
@@ -373,7 +377,7 @@ def provenance(request: WorkerRequest) -> EngineVersions:
     plan = request.batch_plan
     records = request.deskew_records
     assert plan is not None and isinstance(plan, PlanV4)
-    scaled = isinstance(plan, PlanV5)
+    scaled = isinstance(plan, PlanV5 | PlanV6)
     expected = [
         (output_index, page_number, occurrence)
         for output_index, output in enumerate(plan.outputs)
@@ -396,7 +400,7 @@ def provenance(request: WorkerRequest) -> EngineVersions:
                 raise output_invalid("deskew_provenance")
             scale = occurrence.deskew_scale if scaled else 1.0
             if (
-                isinstance(record, DeskewRecordV5) != scaled
+                isinstance(record, DeskewRecordV6) != scaled
                 or (scaled and record.scale != scale)
                 or record.degrees != occurrence.deskew_degrees
                 or sha256(streams[0].read_bytes()) != record.prefix_sha256

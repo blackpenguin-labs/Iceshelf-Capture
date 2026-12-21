@@ -27,6 +27,8 @@ from iceshelf_capture.form_planning import plan_batch_forms
 from iceshelf_capture.limits import IsolationMode
 from iceshelf_capture.models import Inventory
 from iceshelf_capture.models_batch import (
+    V5_MIN_FIT_SCALE,
+    BatchPlan,
     ExcludeInstance,
     InputDocument,
     Layout,
@@ -37,7 +39,6 @@ from iceshelf_capture.models_batch import (
     OutputDocumentV4,
     PlanV3,
     PlanV4,
-    PlanV5,
 )
 from iceshelf_capture.pdf_io import _snapshot
 from iceshelf_capture.planning import ensure_consistent_inventory
@@ -104,17 +105,17 @@ def _reject_deskew(results: DeskewBatchResult, layout: LayoutV2) -> None:
     raise DeskewRejectedError(message, listed)
 
 
-def _fitted_plan(plan: PlanV4, results: DeskewBatchResult, inventories) -> PlanV4 | PlanV5:
-    """The plan unchanged (plan/4) unless a page needs a scale below 1, then a plan/5."""
+def _fitted_plan(plan: PlanV4, results: DeskewBatchResult, inventories) -> BatchPlan:
+    """Use the earliest schema that can represent every fitted occurrence."""
     scales = {page.occurrence_id: page.scale for page in results.pages if page.scale != 1.0}
     if not scales:
         return plan
     data = plan.model_dump()
-    data["schema_version"] = "plan/5"
+    data["schema_version"] = "plan/6" if min(scales.values()) < V5_MIN_FIT_SCALE else "plan/5"
     for output in data["outputs"]:
         for occurrence in output["pages"]:
             occurrence["deskew_scale"] = scales.get(occurrence["occurrence_id"], 1.0)
-    interim = PlanV5.model_validate({**data, "plan_digest": "0" * 64})
+    interim = batch_planning.batch_plan_adapter.validate_python(data)
     fitted = batch_planning.batch_plan_adapter.validate_python(
         {**data, "plan_digest": digest_batch_plan(interim)}
     )
@@ -224,19 +225,26 @@ def batch_plan_from_inventories(inventories: Sequence[Inventory], layout: Layout
 
 
 def create_batch_plan(
-    paths: Sequence[Path], layout: Layout | LayoutV2, *, isolation: IsolationMode | None = None
-) -> PlanV3 | PlanV4 | PlanV5:
+    paths: Sequence[Path],
+    layout: Layout | LayoutV2,
+    *,
+    isolation: IsolationMode | None = None,
+    min_fit_scale: float = deskew.DEFAULT_MIN_FIT_SCALE,
+) -> BatchPlan:
     """Inventory ordered inputs in isolated workers and account for every page instance.
 
     A layout/1 becomes a plan/3 unchanged; a layout/2 becomes a plan/4. When the plan
     deskews any page, an isolated worker validates it (page class, balanced program,
     truncation) before the plan is returned. A page whose rotated foreground would leave
     the CropBox is fitted: the worker computes the largest scale in
-    ``[deskew.MIN_FIT_SCALE, 1]`` that keeps it inside, and the plan becomes a plan/5
-    carrying the scale of every occurrence. Without any fitted page the plan stays a
+    ``[min_fit_scale, 1]`` that keeps it inside. The floor defaults to 0.95 and accepts
+    [0.90, 1] at four decimals. A fitted plan carries every scale in plan/5, or plan/6
+    if any scale is below 0.98. Without any fitted page the plan stays a
     byte-identical plan/4. All rejected pages are reported at once in a
     ``DeskewRejectedError``.
     """
+    if not deskew.valid_scale(min_fit_scale):
+        raise CaptureError("min_fit_scale must be in [0.90, 1] with at most four decimals.")
     # Check count before reading any source, bytes before parsing the next snapshot,
     # and pages immediately after each inventory (not only at the end of the batch).
     if not 1 <= len(paths) <= batch_planning.MAX_INPUTS:
@@ -278,6 +286,7 @@ def create_batch_plan(
                     expected_inventories=tuple(inventories),
                     mode=mode,
                     fit_scale=True,
+                    min_fit_scale=min_fit_scale,
                 ),
                 mode=mode,
                 limits=limits.DEFAULT_LIMITS,
@@ -293,6 +302,8 @@ def create_batch_plan(
             if occurrence.deskew_degrees
         }
         if len(checked) != len(expected) or set(checked) != expected:
+            raise IsolationError("WORKER_PROTOCOL")
+        if any(page.scale < min_fit_scale for page in response.result.pages):
             raise IsolationError("WORKER_PROTOCOL")
         _reject_deskew(response.result, layout)
         plan = _fitted_plan(plan, response.result, inventories)

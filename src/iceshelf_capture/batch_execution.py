@@ -29,21 +29,28 @@ from iceshelf_capture.limits import IsolationMode
 from iceshelf_capture.models_batch import (
     AppliedDeskewOccurrence,
     AppliedDeskewOccurrenceV5,
+    AppliedDeskewOccurrenceV6,
     AppliedOccurrence,
+    BatchManifest,
+    BatchPlan,
     CompletedOutput,
     CompletionV2,
     DeskewRecord,
     DeskewRecordV5,
+    DeskewRecordV6,
     ExcludedInstance,
     ManifestV3,
     ManifestV4,
     ManifestV5,
+    ManifestV6,
     OutputResult,
     OutputResultV4,
     OutputResultV5,
+    OutputResultV6,
     PlanV3,
     PlanV4,
     PlanV5,
+    PlanV6,
 )
 from iceshelf_capture.pdf_io import _snapshot
 from iceshelf_capture.publication import sha256
@@ -62,12 +69,17 @@ from iceshelf_capture.worker_protocol import (
 )
 from iceshelf_capture.worker_runner import inventory_snapshot_result, run_worker, staged_batch_job
 
-_MANIFEST_MODELS = {PlanV3: ManifestV3, PlanV4: ManifestV4, PlanV5: ManifestV5}
-_RESULT_MODELS = {PlanV3: OutputResult, PlanV4: OutputResultV4, PlanV5: OutputResultV5}
+_MANIFEST_MODELS = {PlanV3: ManifestV3, PlanV4: ManifestV4, PlanV5: ManifestV5, PlanV6: ManifestV6}
+_RESULT_MODELS = {
+    PlanV3: OutputResult,
+    PlanV4: OutputResultV4,
+    PlanV5: OutputResultV5,
+    PlanV6: OutputResultV6,
+}
 
 
 def _applied_pages(plan, pages, deskew_info) -> tuple[AppliedOccurrence, ...]:
-    """The manifest page records of one output; plan/4 and plan/5 add the deskew record."""
+    """The manifest page records of one output; plan/4 and later add the deskew record."""
     applied = []
     for item in pages:
         fields = dict(
@@ -82,17 +94,22 @@ def _applied_pages(plan, pages, deskew_info) -> tuple[AppliedOccurrence, ...]:
             is_copy=item.occurrence.is_copy,
         )
         info = deskew_info.get(item.occurrence.occurrence_id) if item.deskew_degrees else None
-        if isinstance(plan, PlanV5):
+        if isinstance(plan, PlanV5 | PlanV6):
+            record_model, page_model = (
+                (DeskewRecordV6, AppliedDeskewOccurrenceV6)
+                if isinstance(plan, PlanV6)
+                else (DeskewRecordV5, AppliedDeskewOccurrenceV5)
+            )
             record = None
             if info is not None:
-                record = DeskewRecordV5(
+                record = record_model(
                     degrees=info.degrees,
                     scale=info.scale,
                     matrix=info.matrix,
                     prefix_sha256=info.prefix_sha256,
                     suffix_sha256=info.suffix_sha256,
                 )
-            applied.append(AppliedDeskewOccurrenceV5(**fields, deskew=record))
+            applied.append(page_model(**fields, deskew=record))
         elif isinstance(plan, PlanV4):
             record = None
             if info is not None:
@@ -125,7 +142,7 @@ def _deskew_check(
 
     Apply re-runs the compose-time checks against the exact staged inputs, so a stale or
     edited plan cannot reach the writer, and collects the matrix, P/S hashes, and the
-    expected derivative page digest recorded in manifest/4.
+    expected derivative page digest for verification.
     """
     if not isinstance(plan, PlanV4):
         return {}
@@ -169,13 +186,13 @@ def _deskew_check(
 
 
 def apply_batch_plan(
-    plan: PlanV3 | PlanV4 | PlanV5,
+    plan: BatchPlan,
     input_paths: Sequence[Path],
     output_dir: Path,
     *,
     isolation: IsolationMode | None = None,
     resume: bool = False,
-) -> ManifestV3 | ManifestV4 | ManifestV5:
+) -> BatchManifest:
     """Publish COMPLETE only after every output has passed fresh-worker verification."""
     with resume_lock(output_dir, resume):
         mode = limits.DEFAULT_MODE if isolation is None else isolation

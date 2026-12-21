@@ -1,4 +1,4 @@
-"""Validate plan/3 to plan/5: accounting, copies, deskew angles and scales, batch limits."""
+"""Validate plan/3 to plan/6: accounting, copies, deskew angles and scales, batch limits."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -8,7 +8,7 @@ from pydantic import Field, TypeAdapter, ValidationError
 
 from iceshelf_capture.errors import CaptureError, mark
 from iceshelf_capture.models import Inventory, SourcePage
-from iceshelf_capture.models_batch import Occurrence, PlanV3, PlanV4, PlanV5
+from iceshelf_capture.models_batch import BatchPlan, Occurrence
 from iceshelf_capture.publication import canonical_json, sha256
 
 MAX_INPUTS = 32
@@ -21,7 +21,7 @@ def page_instance_id(input_number: int, page_number: int) -> str:
     return f"input-{input_number}:page:{page_number}"
 
 
-def digest_batch_plan(plan: PlanV3 | PlanV4 | PlanV5) -> str:
+def digest_batch_plan(plan: BatchPlan) -> str:
     return sha256(canonical_json(plan.model_dump(mode="json", exclude={"plan_digest"})))
 
 
@@ -32,12 +32,10 @@ class ResolvedOccurrence:
     source: SourcePage
     rotation_after: int
     deskew_degrees: float = 0.0  # plan/4 and later; 0 means no deskew
-    deskew_scale: float = 1.0  # plan/5 only; 1 means pure rotation
+    deskew_scale: float = 1.0  # plan/5 and later; 1 means pure rotation
 
 
-batch_plan_adapter = TypeAdapter(
-    Annotated[PlanV3 | PlanV4 | PlanV5, Field(discriminator="schema_version")]
-)
+batch_plan_adapter = TypeAdapter(Annotated[BatchPlan, Field(discriminator="schema_version")])
 
 
 def check_batch_limits(inventories: Sequence[Inventory]) -> None:
@@ -50,9 +48,9 @@ def check_batch_limits(inventories: Sequence[Inventory]) -> None:
 
 
 def validate_batch_plan(
-    plan: PlanV3 | PlanV4 | PlanV5, inventories: Sequence[Inventory]
+    plan: BatchPlan, inventories: Sequence[Inventory]
 ) -> tuple[tuple[ResolvedOccurrence, ...], ...]:
-    """Check a plan/3, plan/4 or plan/5 against the inventories of the given inputs, in order.
+    """Check a batch plan against the inventories of the given inputs, in order.
 
     Returns the resolved occurrences per output. Raises CaptureError for a stale digest, a
     changed or reordered input, malformed IDs, missing or double accounting, an unmarked

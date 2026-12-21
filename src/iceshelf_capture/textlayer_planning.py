@@ -9,14 +9,12 @@ from iceshelf_capture import deskew, limits
 from iceshelf_capture.artifact_store import _read
 from iceshelf_capture.errors import CaptureError
 from iceshelf_capture.models_batch import (
+    BatchManifest,
+    BatchPlan,
     CompletedOutput,
     DeskewRecord,
-    ManifestV3,
     ManifestV4,
-    ManifestV5,
-    PlanV3,
     PlanV4,
-    PlanV5,
 )
 from iceshelf_capture.models_observation import ObservationSet
 from iceshelf_capture.models_recognition import RecognitionProfile, profile_digest
@@ -47,14 +45,12 @@ def digest_plan(plan: TextLayerPlan | TextLayerPlanV4) -> str:
     return sha256(canonical_json(plan.model_dump(mode="json", exclude={"plan_digest"})))
 
 
-_run_manifests = TypeAdapter(
-    Annotated[ManifestV3 | ManifestV4 | ManifestV5, Field(discriminator="schema_version")]
-)
-_run_plans = TypeAdapter(Annotated[PlanV3 | PlanV4 | PlanV5, Field(discriminator="schema_version")])
+_run_manifests = TypeAdapter(Annotated[BatchManifest, Field(discriminator="schema_version")])
+_run_plans = TypeAdapter(Annotated[BatchPlan, Field(discriminator="schema_version")])
 
 
 def _deskew_consistent(mapped, occurrence) -> bool:
-    """manifest/4 and /5 deskew provenance must match the plan occurrence angle and scale.
+    """manifest/4 through /6 deskew provenance must match the plan occurrence angle and scale.
 
     The full record (matrix and P/S hashes) is validated against the actual run output
     pages by the ``deskew_provenance`` worker before any quad is mapped.
@@ -72,7 +68,7 @@ def _deskew_consistent(mapped, occurrence) -> bool:
 def _page_record(mapped) -> DeskewRecord | None:
     """The textlayer-plan/4 deskew record of a run page.
 
-    A manifest/5 record also carries the fit scale; the text-layer page keeps the
+    A manifest/5 or /6 record also carries the fit scale; the text-layer page keeps the
     textlayer-plan/4 shape (angle, matrix, P/S hashes). The matrix already includes the
     scale, and the run's manifest hash binds the full record through the run binding.
     """

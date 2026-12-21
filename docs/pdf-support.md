@@ -14,8 +14,8 @@ sanitized, and that an output is PDF/A. Capture writes normal PDF only; see [PDF
 | Rotate | Rotation only. The source document is rewritten and keeps its catalog | `plan/1` |
 | Reorder | Reorder and exclude pages of one input | `plan/2` |
 | Compose | Split into several outputs, merge several inputs, explicit copies | `layout/1`, `plan/3` |
-| Deskew | A `~DEG` suffix on scanned or hybrid pages; the plan is otherwise a composition | `layout/2`, `plan/4`, `plan/5` |
-| Text layer | The searchable derivative of a completed composed run (`plan/3` to `plan/5`) | text-layer plan and Apply |
+| Deskew | A `~DEG` suffix on scanned or hybrid pages; the plan is otherwise a composition | `layout/2`, `plan/4`, `plan/5`, `plan/6` |
+| Text layer | The searchable derivative of a completed composed run (`plan/3` to `plan/6`) | text-layer plan and Apply |
 
 `iceshelf-capture inspect` and `iceshelf-capture inspect --features` only read. The original is never changed.
 
@@ -49,7 +49,7 @@ refused with a pydantic `ValidationError` that `error_report` classifies as `SCH
 
 | Feature | Rotate | Reorder | Compose | Deskew | Text layer |
 | --- | --- | --- | --- | --- | --- |
-| Page geometry: MediaBox, CropBox, BleedBox, TrimBox, ArtBox, `/Rotate`, UserUnit, inherited attributes | kept | kept | kept | kept; see [Deskew](#deskew) for the fit that can make a page up to 2 % smaller | kept |
+| Page geometry: MediaBox, CropBox, BleedBox, TrimBox, ArtBox, `/Rotate`, UserUnit, inherited attributes | kept | kept | kept | kept; see [Deskew](#deskew) for the fit that can make page content up to 5 % smaller by default | kept |
 | Scanned and hybrid pages: an image that covers at least half of the visible region, alone or with text, also invisible text | kept | kept | kept | kept; text and image turn together. A page with a smaller image is not eligible (`DESKEW_REJECTED`, reason `page_class`) | kept; a hybrid page gets no text layer by default |
 | Annotations on a page: link with a URI, text note, file attachment, unknown subtype | kept | kept | kept | as Compose; the deskewed page itself must have none (`DESKEW_REJECTED`, reason `annotations`) | kept |
 | Annotation references: reply, popup, page reference, article bead | kept | kept when every referenced annotation and page is in the output; otherwise rejected (`UNSUPPORTED_FEATURE`) | as Reorder, per output | as Compose | kept |
@@ -132,12 +132,14 @@ pages the classifier counts as scanned or hybrid.
   (annotations, page class, a balanced content program, certainty about the paper), the
   planner looks at where the turn would move the foreground it detects in a render of the
   page. If that would leave the visible region by more than a tolerance of 2 pt, the page is
-  scaled down uniformly, by at most 2 %, until it fits. The plan is then a `plan/5`, in which
-  every occurrence has a `deskew_scale`, and the manifest a `manifest/5`, in which the deskew
-  record of each deskewed occurrence has the `scale`. A consumer can see there that a page
-  became slightly smaller. Without a fitted page the plan stays a `plan/4`. A page that would
-  need more than 2 % is rejected with reason `truncation`. Evidence:
-  [tests/test_deskew_fit.py](../tests/test_deskew_fit.py).
+  scaled down uniformly about the CropBox center. The default `min_fit_scale` of 0.95
+  allows a 5 % reduction. The hard range is [0.90, 1] with up to four decimals, and 1
+  permits pure rotation only. A page that needs a lower scale is rejected with `truncation`.
+  Without fitting, `plan/4` and `manifest/4` remain unchanged. A fitted batch records
+  `deskew_scale` on every occurrence and `scale` on every deskew record. Scales from 0.98
+  use `plan/5` and `manifest/5`. Any smaller scale selects `plan/6` and `manifest/6`.
+  The [edge-to-edge A4 tests](../tests/test_deskew_fit_floor.py) cover both outcomes
+  at the default floor, acceptance at 2.2 degrees and rejection at 3 degrees.
 - **Two codes reject a deskew.** `DESKEW_REJECTED` carries a reason: `annotations` (any
   nonempty `/Annots`), `truncation`, `page_class`, `unbalanced`, or `uncertain_paper`.
   Planning reports every rejected occurrence at once in a structured list; Apply of a stored
@@ -235,7 +237,7 @@ unchanged. Evidence for every operation:
 | Malformed, ambiguous, or oversized forms and optional content in a source; annotation references to something outside the output; the form splits, repetitions, and merges named in the table | the plan that would need them | planning and Apply | `UNSUPPORTED_FEATURE` |
 | An output that combines kept layers of inputs whose default configurations differ in `/Intent` or `/ListMode` | that output | Apply only; the plan is accepted | `UNSUPPORTED_FEATURE` |
 | Form widget on a deskewed page | the plan | planning and Apply | `UNSUPPORTED_FEATURE` |
-| Annotation on a deskewed page; a page class that cannot be deskewed; foreground that a scale of 2 % cannot keep in the visible region | the deskew of that page | planning (all occurrences listed) and Apply (the first one) | `DESKEW_REJECTED` |
+| Annotation on a deskewed page; a page class that cannot be deskewed; foreground that cannot fit at the configured floor | the deskew of that page | planning (all occurrences listed) and Apply (the first one) | `DESKEW_REJECTED` |
 | Encrypted input, and input the parser cannot read without repair | every operation and inspection | inventory, so before any other check; a page image, which has no inventory, when the worker reads the page's boxes | `INPUT_REJECTED` |
 
 A source that cannot be opened at all is not a rejection of this kind: the `OSError` keeps its

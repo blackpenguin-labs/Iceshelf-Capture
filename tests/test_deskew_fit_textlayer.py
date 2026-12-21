@@ -20,11 +20,12 @@ from iceshelf_capture.textlayer_planning import create_textlayer_plan
 pytestmark = pytest.mark.tessdata
 
 
-@pytest.fixture(scope="module")
-def fitted_layer_run(tmp_path_factory):
+@pytest.fixture(scope="module", params=[(0.4, DEGREES, "plan/5"), (2.2, 2.2, "plan/6")])
+def fitted_layer_run(tmp_path_factory, request):
+    skew, degrees, schema = request.param
     root = tmp_path_factory.mktemp("fit-textlayer")
     source = root / "scan.pdf"
-    source.write_bytes(edge_scan())
+    source.write_bytes(edge_scan(skew=skew))
     profile = RecognitionProfile(
         name="deskew-layer", revision=1, dpi=200, ocr=OCRRules(languages=("deu",))
     )
@@ -34,10 +35,10 @@ def fitted_layer_run(tmp_path_factory):
         [source],
         LayoutV2(
             schema_version="layout/2",
-            outputs=(LayoutOutputV2(pages=(f"1:1~{DEGREES}",)),),
+            outputs=(LayoutOutputV2(pages=(f"1:1~{degrees}",)),),
         ),
     )
-    assert plan.schema_version == "plan/5"
+    assert plan.schema_version == schema
     run = root / "run"
     run_manifest = apply_batch_plan(plan, [source], run)
     layer = create_textlayer_plan(run, [observation], profiles=(profile,))
@@ -66,7 +67,7 @@ def test_quads_are_mapped_through_the_scaled_matrix(fitted_layer_run, tmp_path):
         [v for point in mapped for v in point]
     )
     # A pure rotation would have placed the quad elsewhere: the scale is visible in it.
-    pure = deskew_matrix(DEGREES, (0.0, 0.0, page.media_box[2], page.media_box[3]))
+    pure = deskew_matrix(record.degrees, (0.0, 0.0, page.media_box[2], page.media_box[3]))
     unscaled = map_page_polygon(pure, page.media_box, original)
     assert max(math.dist(a, b) for a, b in zip(first, unscaled, strict=True)) > 0.3
     plan_file = tmp_path / "layer.json"

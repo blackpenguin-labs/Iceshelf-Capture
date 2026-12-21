@@ -131,28 +131,38 @@ Annotations are not transformed: wrapping only page streams would separate click
 from visible markers. The earlier restriction on deskewing form widgets remains in place.
 Compose also validates in an isolated worker that the page class fits, the original program
 is balanced, and no ink would leave the CropBox, and rejects the layout naming the page
-otherwise. A `layout/2` composes to a `plan/4`; apply wraps the original streams losslessly as `[P, originals..., S]` and publishes a
+otherwise. Without fitting, a `layout/2` composes to a `plan/4`. Apply wraps the original
+streams losslessly as `[P, originals..., S]` and publishes a
 `manifest/4` with the angle, the matrix, and the P/S hashes per occurrence. `layout/1`,
 `plan/3`, and `manifest/3` keep working unchanged.
 
-Scanned pages usually carry foreground up to the sheet edge, so a pure rotation would move ink
-out of the CropBox. Compose therefore **fits** instead of rejecting: it rotates and uniformly
-scales the page down about the CropBox center, by the largest scale in `[0.98, 1]` (at most
-2 % smaller, four decimals, rounded down) at which the transformed foreground stays inside the
-CropBox within the 2 pt tolerance. The page size is unchanged, nothing is clipped, and the
-operation stays one lossless `cm` wrapper. Only when at least one occurrence needs a scale
-below 1 does compose emit a `plan/5` (`plan/4` plus a per-occurrence `deskew_scale`) and apply
-publish a `manifest/5` (the deskew record gains `scale`); otherwise the output stays
-byte-identical `plan/4`/`manifest/4`. A page that would need more than 2 % is rejected as
-before. Compose reports every rejected page at once: in Python the `DeskewRejectedError`
+When rotation would move ink outside the visible page, Compose fits the foreground by
+uniformly scaling about the CropBox center. It uses the largest scale that fits within the
+2 pt tolerance, rounded down to four decimals. The single lossless `cm` wrapper leaves page
+size and boxes unchanged and adds no clipping.
+
+`--min-fit-scale` defaults to 0.95 (at most 5 % smaller). It accepts [0.90, 1] with up to
+four decimals. Use 1 for pure rotation or 0.98 for the previous limit. For example, with
+`"1:1~2.2"` in a `layout/2` file, the following command allows a 5 % reduction.
+
+```bash
+iceshelf-capture plan compose --input scan.pdf --layout layout.json --min-fit-scale 0.95 --output plan.json
+```
+
+When any occurrence needs scaling, the plan records `deskew_scale` on every occurrence
+and Apply records `scale` on each deskewed manifest page. The smallest scale selects
+`plan/5` and `manifest/5` for [0.98, 1) or `plan/6` and `manifest/6` for [0.90, 0.98).
+Apply verifies the stored scale without a floor option.
+
+Compose reports every rejected page at once. In Python the `DeskewRejectedError`
 (a `CaptureError`, exported from `iceshelf_capture.core`) carries `rejected`, a tuple of
 `RejectedDeskew(reference, output_index, page_index, reason)` with `reason` one of
-`page_class`, `unbalanced`, `uncertain_paper`, `truncation` (a scale below 0.98 would be
-needed), or `annotations`; on the CLI the message names the first page and the count of further
-ones (exit 1, no completion receipt). A caller may remove only the rejected occurrences'
+`page_class`, `unbalanced`, `uncertain_paper`, `truncation` (the page needs a scale below
+the configured floor), or `annotations`. The CLI names the first page and counts further
+rejections (exit 1, no completion receipt). A caller may remove only the rejected occurrences'
 `~DEG` suffixes, preserving rotation and copy markers, and compose again. Non-deskewed
 occurrences retain their existing annotation support. Fresh deskew verification independently
-rejects an annotated source with `OUTPUT_INVALID`. Plan/5 and manifest/5 shapes are unchanged.
+rejects an annotated source with `OUTPUT_INVALID`.
 
 Apply support for plan/3 is delivered alongside composition as the execution slice of
 S1b.2. It publishes `result-1.pdf`, `result-2.pdf`, etc., with

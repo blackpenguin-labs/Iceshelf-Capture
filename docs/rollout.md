@@ -1,6 +1,6 @@
 # Capture rollout and rollback runbook
 
-Status: current, for package `0.2.0a2`.
+Status: current, for package `0.2.0a3`.
 This runbook covers the Capture-owned side of rolling out a new wheel into a host application,
 rolling back to the previous wheel, recording a Capture release, and pointing operators to known
 limits and the human review path.
@@ -50,6 +50,12 @@ invalid recovery entries and verifies file identity and contents before it write
 receipt (#16, #22). A host that crosses from `0.2.0a1` needs no adapter change. The promotion
 receipt stays `promote-receipt/2`, so the [rollback matrix](#compatibility-matrix-after-reinstalling-an-older-wheel)
 row for the promoter applies unchanged.
+
+### Deskew fitting in 0.2.0a3
+
+Compose now accepts `min_fit_scale` and defaults to 0.95. A scale below 0.98 emits
+`plan/6` and `manifest/6`. Update readers before moving the pin. A rollback to 0.2.0a2
+cannot read those runs. See the [consumer migration note](consumer-contract.md#deskew-fitting-in-020a3).
 
 ### Before building the handover wheel
 
@@ -144,7 +150,7 @@ Record the source commit, package version, wheel file name, and SHA-256 together
    - Host-specific adapter migrations recorded in earlier decisions remain host prerequisites when
      crossing those versions: `plan/5`/`manifest/5` support (`0.1.0a7`), `DeskewRejectedError`
      reason `annotations` fallback (#159), `inspect_features` and `feature-report/5` (`0.1.0a22`),
-     and `OUTPUT_INVALID` `check` context (`0.1.0a23`).
+     `OUTPUT_INVALID` `check` context (`0.1.0a23`), and `plan/6`/`manifest/6` (`0.2.0a3`).
 4. **Host suite, PR to host `main`, and separate acceptance (host-owned).** Run the host's own
    backend suite, verify the deployed scan-worker container runs with the required seccomp profile,
    `systempaths=unconfined`, and on AppArmor hosts `apparmor=iceshelf-capture-worker`
@@ -234,7 +240,7 @@ Every outcome below was verified against the current code (`journal.py`, `resume
 | **Reserved run directory without journal** (crash before first journal append) | `run_status` reports `blocked` (`journal_missing`, exit 4); `apply --resume` raises `RUN_BLOCKED`; fresh Apply raises `OUTPUT_EXISTS` (`FileExistsError`). Same on both versions. | No | Follow [a run directory without a journal](recovery.md#a-run-directory-without-a-journal) under the host lease; no automatic recovery exists. |
 | **Completed run** (`COMPLETE` present), all artifact schemas known to older wheel (e.g. rolling back within `0.1.0a22`–`0.1.0a26`) | `run_status` reports `complete` (exit 0): `_verify_complete` checks `COMPLETE`, `plan.json`, `manifest.json`, `features.json`, output hashes, provenance, and journal evidence without comparing `engine_versions["smartpaper_capture"]` to installed `__version__`. `apply --resume` raises `RUN_COMPLETE`; fresh Apply raises `OUTPUT_EXISTS`. Host publication from the receipt stays valid. | No | None for the run itself; host continues from the verified receipt. |
 | **Completed run** (`COMPLETE` present), any artifact uses a newer `schema_version` unknown to older wheel (for example `feature-report/5` from `0.1.0a22+` read by `<=0.1.0a21`, or `plan/5`/`manifest/5` read by `<0.1.0a7`) | `_verify_complete` fails `ValidationError` on `_plans`, `_manifests`, `_receipts`, or `feature_status.report_adapter`: `run_status` reports **`blocked` (`complete_invalid`, exit 4)** even though the run on disk is intact. `apply --resume` calls `completed_error`, which sees `run_status != "complete"` and raises **`RUN_BLOCKED`** instead of `RUN_COMPLETE`. `textlayer_planning.source_run` also rejects with `RUN_BLOCKED`. | No | Do not assume the run is corrupt and do not publish from a `blocked` status under the older wheel. Verify/publish completed runs from that schema era before rolling back across a schema bump, or restore the retained newer wheel to verify and publish them. |
-| **Stored plan not yet applied** | `parse_plan` accepts `plan/1`–`plan/5` only if the older wheel includes that schema version; unknown schemas fail with `PLAN_INVALID`. For `plan/4`–`plan/5` or PDFs affected by later bug fixes (e.g. widened deskew drift check in `0.1.0a23`, inherited page boxes in `0.1.0a24`, single-precision raster sizing in `0.1.0a25`), the older wheel may reject previously accepted inputs with `OUTPUT_INVALID` or `DESKEW_REJECTED` without publishing `COMPLETE`. | No | Re-plan under the older wheel if a newer schema was emitted, or accept that inputs relying on the newer fix cannot run until rolled forward. |
+| **Stored plan not yet applied** | `parse_plan` accepts `plan/1`–`plan/6` only if the older wheel includes that schema version; unknown schemas fail with `PLAN_INVALID`. For `plan/4`–`plan/6` or PDFs affected by later bug fixes (e.g. widened deskew drift check in `0.1.0a23`, inherited page boxes in `0.1.0a24`, single-precision raster sizing in `0.1.0a25`), the older wheel may reject previously accepted inputs with `OUTPUT_INVALID` or `DESKEW_REJECTED` without publishing `COMPLETE`. | No | Re-plan under the older wheel if a newer schema was emitted, or accept that inputs relying on the newer fix cannot run until rolled forward. |
 | **Recognition cache** (`iceshelf-capture recognize --store`) | Within `0.1.0a21`–`0.1.0a26`, `artifact-index/1` and `ocr-geometry/4` remain readable; entries produced under a different PDFium/Tesseract build are cache misses and are neither reused nor deleted (`recognition_cache.artifact_key`, `ArtifactStore.lookup`). Rolling back **before `0.1.0a21`** is not renderer-bound: give the older installation a **new, empty store path** ([runtime compatibility](compatibility.md#supported-window)). | Existing blobs stay intact | For rollbacks across `0.1.0a21`, configure a fresh empty store path. |
 | **Spool intake** (`intake/1`, `intake-record/1`, `intake-ack/1`) | Schemas are unchanged across current releases; `IntakeRecord.smartpaper_capture` is informational metadata, not version-pinned on read. | No | Normal spool recovery applies. |
 | **Promoter / eSCL handover** (`promote-receipt/2`, `escl-devices/2`) | An older binary that only knows `promote-receipt/1` cannot parse `promote-receipt/2`: a leftover `.promoting.json` written as `/2` makes `Handover.recover` raise `CaptureError("Invalid promotion receipt.")` and blocks startup until resolved ([CLI guide](cli.md#scanner-promoter)). Similarly, `0.1.0a13` and earlier fail closed on `escl-devices/2` ([architecture](architecture.md#escl-request-queue-59)). | No | Roll back promoter/eSCL only with zero pending `.promoting.json` receipts, and ensure `escl-devices.json` matches the target wheel's supported schema. |
@@ -324,7 +330,7 @@ release_record:
   capture:
     repository: "blackpenguin-labs/iceshelf-capture"
     source_commit: "<40-char merged main SHA>"
-    package_version: "<pyproject.toml / iceshelf_capture.__version__, e.g. 0.2.0a2>"
+    package_version: "<pyproject.toml / iceshelf_capture.__version__, e.g. 0.2.0a3>"
     handover_wheel:
       file_name: "iceshelf_capture-<version>-py3-none-any.whl"
       sha256: "<sha256 from scripts/build-handoff-wheel.sh>"
@@ -385,7 +391,7 @@ release_record:
     included:
       - "Isolated inspect and feature observation (inventory/1, features/4)"
       - "Single-input rotate/reorder/exclude (plan/1-2, manifest/1-2, completion/1)"
-      - "Multi-input split/merge/copy and lossless deskew with fit (layout/1-2, plan/3-5, manifest/3-5, completion/2, feature-report/5)"
+      - "Multi-input split/merge/copy and lossless deskew with fit (layout/1-2, plan/3-6, manifest/3-6, completion/2, feature-report/5)"
       - "Journaled resume and read-only status (journal/1, status/1)"
       - "Codes, zones, Tesseract OCR, orientation/skew observations, separator-based proposals, opt-in blank-page exclusion, searchable text layer"
       - "Spool intake (ingest/watch), scanner promoter, eSCL pull/queue (where enabled by host)"
@@ -461,7 +467,7 @@ code and human operators own every acceptance and operational recovery decision*
    ready separator-sheet proposal may be applied by the host, any proposal with review items waits
    for an operator, no AI boundary producer is approved yet, and `release = review` keeps AI splits
    in operator review ([architecture: AI document boundaries](architecture.md#ai-document-boundaries-68)).
-2. **Feature removals, catalog losses, and structured rejections.** Every `plan/1`–`plan/5` run
+2. **Feature removals, catalog losses, and structured rejections.** Every `plan/1`–`plan/6` run
    publishes `features.json` (`feature-report/5`) listing recorded removals and catalog losses per
    contributing input and output ([PDF support matrix](pdf-support.md#what-a-consumer-receives)).
    Rejected inputs (`INPUT_REJECTED`, `UNSUPPORTED_FEATURE`) and rejected deskew pages

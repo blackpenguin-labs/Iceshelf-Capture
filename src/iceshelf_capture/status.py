@@ -22,13 +22,11 @@ from iceshelf_capture.journal import (
 from iceshelf_capture.limits import DEFAULT_LIMITS
 from iceshelf_capture.models import Manifest, ManifestV2, Plan, PlanV2, Record
 from iceshelf_capture.models_batch import (
+    BatchManifest,
+    BatchPlan,
     CompletionV2,
     ManifestV3,
-    ManifestV4,
-    ManifestV5,
     PlanV3,
-    PlanV4,
-    PlanV5,
 )
 from iceshelf_capture.models_textlayer import (
     TextLayerCompletion,
@@ -87,9 +85,7 @@ _manifests = TypeAdapter(
     Annotated[
         Manifest
         | ManifestV2
-        | ManifestV3
-        | ManifestV4
-        | ManifestV5
+        | BatchManifest
         | TextLayerManifestV1
         | TextLayerManifestV2
         | TextLayerManifest
@@ -101,9 +97,7 @@ _plans = TypeAdapter(
     Annotated[
         Plan
         | PlanV2
-        | PlanV3
-        | PlanV4
-        | PlanV5
+        | BatchPlan
         | TextLayerPlanV1
         | TextLayerPlanV2
         | TextLayerPlan

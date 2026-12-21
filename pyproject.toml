@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "iceshelf-capture"
-version = "0.2.0a2"
+version = "0.2.0a3"
 description = "Local-first document capture and PDF processing core for Iceshelf"
 readme = "README.md"
 license = "Apache-2.0"

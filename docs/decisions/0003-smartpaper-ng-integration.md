@@ -117,8 +117,8 @@ those pages and plan again. Details: [architecture](../architecture.md#fit-inste
 
 Amendment 2026-12-21 (#49, owner decision). The host can set `min_fit_scale` at Compose.
 The default changes from 0.98 to 0.95 so a scan with edge shadows and about 2 degrees of
-skew can be straightened. The implementation uses a hard range of [0.90, 1] at up to four
-decimals. The proposed lower endpoint 0.90 awaits owner confirmation. A value of 1 allows
+skew can be straightened. The hard range [0.90, 1] is an owner decision of 2026-12-21.
+The floor accepts up to four decimal places. A value of 1 allows
 pure rotation only. The existing foreground test, CropBox pivot, lossless wrapper and
 `truncation` rejection at the selected floor remain in force.
 

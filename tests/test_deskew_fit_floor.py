@@ -31,6 +31,25 @@ def layout(*pages):
     return LayoutV2(schema_version="layout/2", outputs=(LayoutOutputV2(pages=pages),))
 
 
+@pytest.mark.parametrize(("edge", "degrees"), [("right", 2.2), ("bottom", 3.0)])
+def test_fit_verifies_when_only_one_edge_limits_the_scale(tmp_path, edge, degrees):
+    image = stroke_scan()
+    w, h = image.size
+    # Clockwise correction pushes the upper right toward the right edge and
+    # the lower right toward the bottom edge. Keep the adjacent edge clear.
+    if edge == "right":
+        image.paste(INK, (w - 8, 160, w, 600))
+    else:
+        image.paste(INK, (w - 500, h - 8, w - 100, h))
+    source = tmp_path / "scan.pdf"
+    source.write_bytes(page_bytes(image))
+    plan = create_batch_plan([source], layout(f"1:1~{degrees}"))
+    scale = plan.outputs[0].pages[0].deskew_scale
+    assert 0.95 <= scale < 0.98
+    manifest = apply_batch_plan(plan, [source], tmp_path / "out")
+    assert manifest.outputs[0].pages[0].deskew.scale == scale
+
+
 def test_default_deskews_all_four_edges_and_verifies_the_bound_scale(scan, tmp_path):
     plan = create_batch_plan([scan], layout("1:1~2.2", "1:1+copy"))
     assert isinstance(plan, PlanV6)
@@ -61,8 +80,9 @@ def test_truncation_reports_the_overshoot_at_the_floor(scan, degrees, options):
     assert [r.reason for r in caught.value.rejected] == ["truncation"]
     floor = options.get("min_fit_scale", 0.95)
     matrix = deskew.deskew_matrix(degrees, BOUNDS, floor)
-    # First pixel of the last row, at 150 DPI, is the limiting foreground point.
-    margin = round(deskew.margin_pt(matrix, BOUNDS, (0.0, 72 / 150)), 3)
+    # The frame reaches all four corners. Matrix rounding can break the symmetry.
+    margins = [deskew.margin_pt(matrix, BOUNDS, (x, y)) for x in BOUNDS[::2] for y in BOUNDS[1::2]]
+    margin = round(min(margins), 3)
     assert f"scaling it to {floor} would move ink {-margin:.2f} pt outside" in str(caught.value)
 
 

@@ -28,7 +28,7 @@ def test_light_gray_margin_note_rejects_the_deskew(tmp_path):
     path = tmp_path / "light-gray.pdf"
     path.write_bytes(image_page(lambda image: (center_block(image), corner_note(image))))
     with pytest.raises(CaptureError) as excinfo:
-        create_batch_plan([path], deskew_layout())
+        create_batch_plan([path], deskew_layout(), min_fit_scale=0.98)
     message = str(excinfo.value)
     assert f"1:1~{SKEW:.2f}" in message and "outside" in message and "CropBox" in message
 
@@ -47,7 +47,7 @@ def test_colored_stamp_rejects_the_deskew(tmp_path):
         )
     )
     with pytest.raises(CaptureError) as excinfo:
-        create_batch_plan([path], deskew_layout())
+        create_batch_plan([path], deskew_layout(), min_fit_scale=0.98)
     message = str(excinfo.value)
     assert f"1:1~{SKEW:.2f}" in message and "outside" in message and "CropBox" in message
 

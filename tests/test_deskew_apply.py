@@ -167,11 +167,11 @@ def test_compose_rejects_unbalanced_programs(tmp_path):
 
 
 def test_compose_rejects_truncation(tmp_path):
-    # A note on the raster corner needs about 6 % scaling to fit: beyond the default floor.
+    # The corner note needs about a 5 % reduction, beyond the selected 2 % limit.
     margin = tmp_path / "margin.pdf"
     margin.write_bytes(image_page(lambda image: (center_block(image), corner_note(image))))
     with pytest.raises(CaptureError) as excinfo:
-        create_batch_plan([margin], layout())
+        create_batch_plan([margin], layout(), min_fit_scale=0.98)
     message = str(excinfo.value)
     assert "1:1~2.50" in message and "CropBox" in message and "outside" in message
     assert not any(p.name.endswith(".pdf") for p in tmp_path.rglob("*") if p != margin)

@@ -18,10 +18,10 @@ it is at least ``deskew.PAPER_MARGIN_GRAY`` darker than that level or its channe
 reaches ``deskew.MIN_COLOR_SPREAD``. Light-gray and colored margin content therefore
 counts like dark ink; a page without a clear paper level (below
 ``deskew.MIN_PAPER_LEVEL``) is rejected with the ``uncertain_paper`` reason instead of
-being judged on an unreliable foreground. The truncation check maps, per raster row,
-only the row's first and last foreground pixel through the matrix: the row's ink lies
-on the segment between the two transformed endpoints, and the expanded CropBox is convex,
-so both endpoints inside proves the whole row inside. The ink pixel budget of ADR 0002
+being judged on an unreliable foreground. The truncation check maps the four outer
+corners of each row's foreground through the matrix. The expanded CropBox is convex,
+so if it contains all four corners it contains the whole row of ink, including the
+pixel centers sampled by fresh verification. The ink pixel budget of ADR 0002
 bounds the work; a batch whose deskewed pages exceed it fails closed.
 """
 
@@ -172,12 +172,7 @@ def foreground(image) -> tuple:
 def _ink_points(
     document: pdfium.PdfDocument, page_number: int, budget: RasterBudget, boxes: PageBoxes
 ) -> tuple[list[tuple[float, float]], int]:
-    """(User-space first and last foreground point of every raster row, the paper level).
-
-    The render is RGB and ink is the foreground mask, so light-gray and colored margin
-    content counts like dark ink. A transform keeps a row's ink inside the (convex)
-    expanded CropBox exactly when it keeps both endpoints inside.
-    """
+    """Return each foreground row's outer corners in user space and the paper level."""
     image, geometry = render_page(document, page_number, CHECK_DPI, budget, boxes=boxes, color=True)
     mask, paper = foreground(image)
     data = mask.tobytes().translate(_MASK_MARK)
@@ -189,9 +184,10 @@ def _ink_points(
         first = row.find(_INK_MARK)
         if first < 0:
             continue
-        for x in (first, row.rfind(_INK_MARK)):
-            point = pixel_to_point(geometry, x, y)
-            points.append((media[0] + point[0], media[3] - point[1]))
+        for x in (first, row.rfind(_INK_MARK) + 1):
+            for edge_y in (y, y + 1):
+                point = pixel_to_point(geometry, x, edge_y)
+                points.append((media[0] + point[0], media[3] - point[1]))
     return points, paper
 
 

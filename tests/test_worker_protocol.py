@@ -8,7 +8,7 @@ from dataclasses import replace
 import pytest
 from pydantic import ValidationError
 
-from iceshelf_capture import isolation_linux, limits, worker_runner
+from iceshelf_capture import batch_compose, isolation_linux, limits, worker_runner
 from iceshelf_capture.core import inspect_pdf
 from iceshelf_capture.diagnostics import error_report
 from iceshelf_capture.errors import OUTPUT_CHECKS, IsolationError, output_invalid
@@ -40,6 +40,30 @@ def test_strict_request(change):
     value = {"operation": "inventory", "input_path": "/input.pdf", **change}
     with pytest.raises(ValidationError):
         WorkerRequest.model_validate_json(json.dumps(value))
+
+
+def test_deskew_check_validates_the_fit_floor_on_the_wire(source):
+    inventory = inspect_pdf(source)
+    layout = batch_compose.parse_layout(
+        b'{"schema_version":"layout/2","outputs":[{"pages":["1:1~2.2","1:2","1:3"]}]}'
+    )
+    request = WorkerRequest(
+        operation="deskew_check",
+        input_path=str(source),
+        input_paths=(str(source),),
+        expected_inventories=(inventory,),
+        batch_plan=batch_compose._plan_from_inventories([inventory], layout),
+        fit_scale=True,
+        min_fit_scale=0.90,
+    )
+    wire = request.model_dump(mode="json")
+    assert WorkerRequest.model_validate_json(json.dumps(wire)) == request
+    for floor in (0.8999, 1.0001, 0.95555):
+        with pytest.raises(ValidationError, match="Invalid deskew fit floor"):
+            WorkerRequest.model_validate_json(json.dumps({**wire, "min_fit_scale": floor}))
+    # Apply checks the bound scale and cannot supply its own floor.
+    with pytest.raises(ValidationError, match="Invalid deskew fit floor"):
+        WorkerRequest.model_validate_json(json.dumps({**wire, "fit_scale": False}))
 
 
 @pytest.mark.parametrize("detail", ["/private/path", "raw exception text", "stderr"])

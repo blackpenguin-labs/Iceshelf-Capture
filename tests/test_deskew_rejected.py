@@ -24,7 +24,7 @@ from iceshelf_capture.models_batch import LayoutOutputV2, LayoutV2
 @pytest.fixture(scope="module")
 def inputs(tmp_path_factory):
     root = tmp_path_factory.mktemp("rejected")
-    corner = root / "corner.pdf"  # needs about 6 % scaling: truncation
+    corner = root / "corner.pdf"  # needs about a 5 % reduction at 2.5 degrees
     corner.write_bytes(image_page(lambda image: (center_block(image), corner_note(image))))
     good = root / "good.pdf"  # fits as a pure rotation
     good.write_bytes(simulate(sheet(5), [Distortion(skew_degrees=2.5)]))
@@ -39,7 +39,9 @@ def layout(*pages):
 
 def test_all_rejected_pages_are_listed_with_indices_and_reasons(inputs):
     with pytest.raises(DeskewRejectedError) as excinfo:
-        create_batch_plan(list(inputs), layout("1:1@180~2.50", "2:1~2.50", "3:1~2.50"))
+        create_batch_plan(
+            list(inputs), layout("1:1@180~2.50", "2:1~2.50", "3:1~2.50"), min_fit_scale=0.98
+        )
     error = excinfo.value
     assert error.rejected == (
         RejectedDeskew("1:1@180~2.50", 1, 1, "truncation"),
@@ -113,6 +115,8 @@ def test_cli_exit_code_and_message_keep_their_shape(inputs, tmp_path):
             str(native),
             "--layout",
             str(layout_file),
+            "--min-fit-scale",
+            "0.98",
             "--output",
             str(tmp_path / "plan.json"),
         ],
@@ -126,14 +130,25 @@ def test_cli_exit_code_and_message_keep_their_shape(inputs, tmp_path):
 
 def test_the_structured_rejection_survives_pickling(inputs):
     with pytest.raises(DeskewRejectedError) as excinfo:
-        create_batch_plan(list(inputs), layout("1:1@180~2.50", "2:1~2.50", "3:1~2.50"))
+        create_batch_plan(
+            list(inputs), layout("1:1@180~2.50", "2:1~2.50", "3:1~2.50"), min_fit_scale=0.98
+        )
     copy = pickle.loads(pickle.dumps(excinfo.value))
     assert type(copy) is DeskewRejectedError
     assert copy.rejected == excinfo.value.rejected and str(copy) == str(excinfo.value)
 
 
-@pytest.mark.parametrize("pages", [lambda pages: (), lambda pages: pages + pages])
-def test_compose_rejects_a_worker_result_for_other_occurrences(inputs, monkeypatch, pages):
+@pytest.mark.parametrize(
+    "pages",
+    [
+        pytest.param(lambda pages: (), id="missing"),
+        pytest.param(lambda pages: pages + pages, id="duplicate"),
+        pytest.param(
+            lambda pages: (pages[0].model_copy(update={"scale": 0.96}),), id="below-caller-floor"
+        ),
+    ],
+)
+def test_compose_rejects_invalid_worker_results(inputs, monkeypatch, pages):
     real = batch_compose.run_worker
 
     def tampered(request, **kwargs):
@@ -145,4 +160,4 @@ def test_compose_rejects_a_worker_result_for_other_occurrences(inputs, monkeypat
 
     monkeypatch.setattr(batch_compose, "run_worker", tampered)
     with pytest.raises(IsolationError, match="WORKER_PROTOCOL"):
-        create_batch_plan([inputs[1]], layout("1:1~2.50"))
+        create_batch_plan([inputs[1]], layout("1:1~2.50"), min_fit_scale=0.98)

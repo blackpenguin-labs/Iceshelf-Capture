@@ -346,12 +346,12 @@ the rendered luminance, and a pixel is foreground when it is at least 60 gray le
 than that level (a light-gray margin note) or its channel spread max(R,G,B) − min(R,G,B)
 reaches 40 (a colored stamp). A page whose estimated paper level is darker than 200 has no
 clear paper; its deskew is rejected with the `uncertain_paper` reason instead of being
-judged on an unreliable foreground. The check maps, per raster row, only the row's first
-and last foreground pixel through the matrix: the row's ink lies on the segment between the
-two transformed endpoints, and the expanded CropBox is convex, so both endpoints inside prove
-the whole row inside. A documented 2 pt tolerance covers raster quantization (one pixel is
-0.48 pt). Rejection is an error naming the page reference and the reason; the check reports
-the worst-case margin per page.
+judged on an unreliable foreground. For each raster row, the check maps the four outer
+corners of the rectangle spanning the first through the last foreground pixel. The expanded
+CropBox is convex. If all four corners lie inside it, so does every pixel center that fresh
+verification samples in that row. A 2 pt tolerance covers raster quantization (one pixel
+is 0.48 pt). The check reports the worst margin per page. A rejection names the page
+reference and the reason.
 
 Apply re-runs the same check against the exact staged inputs. Fresh `deskew_verify` also
 independently rejects an annotated source page with `OUTPUT_INVALID`, including malformed
@@ -393,7 +393,7 @@ content), so a pure rotation rarely stays within the 2 pt tolerance. Owner decis
 2026-10-27: compose fits. `deskew_matrix(degrees, crop_box, scale=1.0)` is the rotation times
 a uniform scale about the CropBox center, quantized once like before (scale 1 reproduces the
 plan/4 matrix byte for byte). In the `deskew_check` worker, compose requests the fit
-(`fit_scale`): per deskewed occurrence it takes the same row-endpoint foreground points as the
+(`fit_scale`): per deskewed occurrence it takes the same outer corners as the
 truncation check, computes the closed-form largest scale at which every point stays within
 `CROP_TOLERANCE_PT` of the CropBox (each CropBox edge bounds the scale linearly), rounds it
 **down** to four decimals, and re-checks with the exact written matrix, stepping down one

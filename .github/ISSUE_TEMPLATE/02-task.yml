@@ -56,6 +56,35 @@ body:
       description: "Domain tests/fixtures or document check. Documentation-only changes need no package or load test. Name the smallest regression fixture and command, the expected result, and when to stop and report a blocker instead of substituting a weaker check."
     validations:
       required: true
+  - type: textarea
+    id: agent_brief
+    attributes:
+      label: Agent brief
+      description: >-
+        Machine-readable scope for automatic intake; keep the four keys. "Write areas" lists the
+        repository paths the task may change, "Dependencies" lists open issues or PRs as #n, and
+        "Blocked" is "no" or "yes" with the reason.
+      value: |
+        - Work type: implementation
+        - Write areas: none
+        - Dependencies: none
+        - Blocked: no
+    validations:
+      required: true
+  - type: dropdown
+    id: risk
+    attributes:
+      label: Risk
+      description: >-
+        Highest class that applies; CONTRIBUTING.md, "Issues and priorities", explains each one.
+        Only the first class is safe for automatic intake; the others go to the owner.
+      options:
+        - no schema or CLI contract change
+        - compatible contract change
+        - breaking contract change
+        - destructive (deletion, host, data)
+    validations:
+      required: true
   - type: markdown
     attributes:
       value: |

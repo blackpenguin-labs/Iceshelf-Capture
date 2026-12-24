@@ -19,7 +19,6 @@ from iceshelf_capture.models import Record
 
 Box = tuple[float, float, float, float]  # PDF user space: x0, y0, x1, y1 (y upward)
 Point = tuple[float, float]
-COORDINATE_BASIS: Literal["page-points/1"] = "page-points/1"
 
 
 class RasterGeometry(Record):

@@ -128,6 +128,12 @@ def test_the_output_check_vocabulary_is_part_of_the_supported_error_surface():
     assert all(check.isascii() and check.islower() for check in OUTPUT_CHECKS)
 
 
+def test_the_page_point_converters_are_part_of_the_supported_page_image_surface():
+    """#53: without them every host repeats the rounding rules of the resized PNG."""
+    converters = {"image_to_page_points", "normalized_to_page_points"}
+    assert converters <= documented()["iceshelf_capture.page_images"]
+
+
 def test_every_documented_name_can_be_imported():
     absent = [
         f"{module}.{name}"

@@ -59,7 +59,7 @@ underscore) is internal and may change in any release.
 | `iceshelf_capture.models_boundary` | `Boundary`, `BoundaryV2`, `BoundarySetV2`, `BoundaryPolicy`, `Cue`, `Producer` | Boundary evidence and policy |
 | `iceshelf_capture.blank_pages` | `measure_ink` | Ink evidence for the blank-page rule |
 | `iceshelf_capture.models_blank` | `BlankPolicy`, `InkSet`, `PageInk` | Blank-page policy and evidence |
-| `iceshelf_capture.page_images` | `render_page_image`, `RenderedPageImage` | One page as a bounded PNG from an isolated worker |
+| `iceshelf_capture.page_images` | `render_page_image`, `RenderedPageImage`, `image_to_page_points`, `normalized_to_page_points` | One page as a bounded PNG from an isolated worker, and the conversion of its coordinates to `page-points/1`, see [Page image coordinates](#page-image-coordinates) |
 | `iceshelf_capture.models_intake` | `INTAKE_ID_PATTERN`, `IntakeAck`, `IntakeFile`, `IntakeRecord` | Intake store records |
 | `iceshelf_capture.escl_protocol` | `ScanRegion` | Validated scan region in units of 1/300 inch |
 | `iceshelf_capture.models_escl` | `EsclReport` | Typed outcome of one eSCL pull (`escl-pull/1`) |
@@ -73,6 +73,24 @@ database driver, credential store, GPU, or model endpoint.
 The supported commands are those of `iceshelf-capture --help`; their usage and exit codes are in the
 [CLI guide](cli.md). A consumer in another language uses the CLI and the JSON artifacts,
 and reads failures with `iceshelf-capture --error-format json` ([CLI error report](#cli-error-report)).
+
+### Page image coordinates
+
+Observations, cues, and other located evidence use `page-points/1`: PDF points in the page's
+unrotated MediaBox space, origin at the top-left corner, y downward. A host that shows a rendered
+page to a person or a vision model converts the positions it gets back with these functions:
+
+- `image_to_page_points(image, x, y)` takes PNG pixel coordinates of a `RenderedPageImage`.
+  They are continuous edge positions: 0 is the left or top edge, and `width_px` or `height_px`
+  is the right or bottom edge.
+- `normalized_to_page_points(image, x, y, base=1000)` takes coordinates in `[0, base]` on both
+  axes, as many vision models return them.
+
+Both return an `(x, y)` tuple and account for the CropBox offset and the page rotation. Do not
+divide by `RenderedPageImage.scale` instead: the resized PNG rounds each axis separately, and
+the functions use the exact ratio of each axis. A coordinate that is not finite, or a normalized
+coordinate outside `[0, base]`, raises `ValueError`. Every wheel since 0.2.0a1 contains both
+functions.
 
 ## Lifecycle of one job
 
@@ -425,6 +443,18 @@ least one occurrence needs a scale below 0.98. A smaller reduction keeps `plan/5
 `manifest/5`, and pure rotation keeps `plan/4` and `manifest/4`. Existing artifacts stay
 readable and plan digests are unchanged. Apply verifies the scale stored in the plan
 without consulting the caller's setting. See [deskew fitting](architecture.md#fit-instead-of-reject-71).
+
+Since 0.2.0a3, Compose samples the outer extent of the foreground pixels: the four outer
+corners of each foreground row. 0.2.0a2 sampled only the top-left corner of the first and last
+pixel. The fitted scale of a boundary page, whose ink limits the rotation at the right or
+bottom edge, for example, can therefore be lower than with 0.2.0a2. Such a page can get a
+slightly smaller `deskew_scale`, a fitted plan instead of a pure rotation, or `plan/6` instead
+of `plan/5`, so do not expect equal plans when both versions compose the same input.
+
+Stored plans keep loading unchanged, with the same digest. Apply uses the same sampling to
+check the stored scale. It can therefore reject a plan that 0.2.0a2 composed for a boundary
+page and that was not applied yet, with `DESKEW_REJECTED` and before a run directory exists.
+Create a new plan in that case.
 
 ### Migrating feature inspection to 0.1.0a22
 

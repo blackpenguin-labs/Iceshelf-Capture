@@ -18,10 +18,6 @@ from collections.abc import Sequence
 # layout/2 suffix bounds: signed, 0 < |DEG| <= 10, at most two decimals.
 MAX_LAYOUT_DEGREES = 10.0
 MIN_LAYOUT_DEGREES = 0.01
-# Proposal bounds (#12b): the smallest angle worth correcting, and the layout cap until
-# #12a's recognition-profile geometry section supplies max_skew_degrees.
-MIN_PROPOSAL_DEGREES = 0.3
-MAX_PROPOSAL_DEGREES = 10.0
 # Fit (#71): a page whose rotated foreground would leave the CropBox is rotated and
 # uniformly scaled about the CropBox center, down to the caller's floor.
 # The scale is quantized to SCALE_DECIMALS and rounded down, so the written matrix fits.

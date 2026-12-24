@@ -23,6 +23,20 @@ smallest useful validation. Split larger future integration work before implemen
 for duplicates and related roadmap work first. Keep private documents, personal data,
 credentials, and raw prompts out of issues, PRs, and general logs.
 
+The task form also asks for two machine-readable facts that decide whether a task may be handed
+to an agent automatically. `Agent brief` names the work type, the write areas, the dependencies,
+and whether the task is blocked. `Risk` names the highest class that applies:
+
+- `no schema or CLI contract change`: the supported imports, commands, exit codes, error codes,
+  and versioned artifacts stay as they are. This is the only class that is safe for automatic
+  intake; the owner decides on every other class.
+- `compatible contract change`: a contract grows, and existing consumers and stored artifacts
+  keep working without a change.
+- `breaking contract change`: a consumer, a stored artifact, or a script has to change, so the
+  change needs a version and a migration note.
+- `destructive (deletion, host, data)`: the task deletes data or files outside its own work, or
+  changes a host.
+
 Priorities: P1 = necessary next core/integration work, P2 = planned extension or targeted
 decision, P3 = optional/later extension. These are relative planning priorities, not incident
 severity.

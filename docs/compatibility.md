@@ -16,7 +16,7 @@ measurement failed (#185), because an inventory does not rasterize.
 | Strict prerequisites | bubblewrap, unprivileged user namespaces, libseccomp; in containers the options of [deployment isolation](deployment-isolation.md) | `scripts/isolation-preflight.sh` in CI; bubblewrap 0.9.0 (Ubuntu 24.04) and 0.12.0 (Debian 13) on an AppArmor host, 2026-10-31; 0.13.1 on the measured workstation |
 | pypdfium2 | `>=5.14,<5.16`: 5.14.0, 5.15.0, 5.15.2 | 5.15.2 is locked and runs the full strict suite in CI. 5.14.0, the lowest admitted release and the one Iceshelf uses, runs in CI in a fresh installation pinned to it on Python 3.14; CI's other fresh installations select the newest admitted release. All three are measured below. 5.15.1 is yanked upstream |
 | PDFium binary | `pdfium-binaries` (pypdfium2 5.14.0 wheel), `sourcebuild-toolchained` (5.15 wheels) | In CI the strict suite runs the `sourcebuild-toolchained` build of the locked 5.15.2 (PDFium 159), and the pinned 5.14.0 installation runs the `pdfium-binaries` build (PDFium 156) and fails unless the ink engine records that build. Both are measured below. The binary's origin and feature flags are part of the recorded engine identity ([architecture](architecture.md#blank-pages-in-proposals-145)) |
-| pikepdf, pillow, pydantic, typer, zxing-cpp | The ranges in `pyproject.toml` | `uv.lock` in CI; the newest admitted releases in CI's fresh installations (inspect, ink, page image, OCR, plan, apply, receipt) |
+| pikepdf, pillow, pydantic, typer, zxing-cpp | `pikepdf>=10.10,<11`, `pillow>=13,<14`, `pydantic>=2.12,<3`, `typer>=0.19,<1`, `zxing-cpp>=3.1.1,<4` | `uv.lock` in CI; every floor together, with pypdfium2 5.14.0, in the CI job `core-floors` (full strict suite and the examples against the installed wheel); the newest admitted releases in CI's fresh installations (inspect, ink, page image, OCR, plan, apply, receipt) |
 | Tesseract (OCR only) | 5.x with the language data of the profile and `osd` for orientation | The CI runner image's package; 5.5.4 on the measured workstation |
 | Extras | `mail` for `iceshelf-capture mail-receive` | Its tests run in the default suite |
 
@@ -60,12 +60,19 @@ can run before Capture is installed and checks the host's isolation facilities.
 - Strict isolation on macOS or Windows; it is not implemented. Containers need the documented
   seccomp and AppArmor settings. The `isolation-container` CI job checks them for the two images
   it builds, not for an image of the host's own.
+- The dependency releases that 0.2.0a3 and earlier still admitted (#58). With all of the old
+  floors together no PDF could be processed, while `readiness` reported `ready`: pikepdf below
+  10.10 crashes on links, outlines, and optional content, and below 10.3 on every PDF; pydantic
+  below 2.12 ignores `exclude_if`, so the profile digest differs; typer below 0.18 ends a usage
+  error in a traceback with a current click; zxing-cpp 3.1.0 fails
+  `test_real_recognition_to_proposal`. A host that keeps an older wheel pins the floors above
+  itself.
 
 ## How the evidence is produced
 
 1. **CI, every functional change.** The four `core-tests` jobs run the full suite through strict
    workers on Python 3.12 with `uv.lock`, one shard each, and the required check `core` passes
-   only when all of them and `core-checks` succeeded (#30).
+   only when all of them, `core-checks`, and `core-floors` succeeded (#30, #58).
 2. **CI, fresh installations.** The job `core-checks` installs the built wheel with normal dependency
    resolution on Python 3.12 and 3.14, outside the source tree, and runs
    [examples/native_smoke.py](../examples/native_smoke.py) (inspect, ink, page image, OCR),
@@ -77,12 +84,17 @@ can run before Capture is installed and checks the host's isolation facilities.
    newest admitted release, so without the pin the lowest one would run nowhere in CI once the
    lock moved past it (#206). It fails unless exactly 5.14.0 is installed and the ink engine
    records PDFium 156 from `pdfium-binaries`, and runs the same three examples.
-   The full suite does not run on 3.14 in CI: it would add a second strict suite of about
-   27 minutes to every run.
-3. **Measured combinations.** A full strict suite run in a disposable environment, recorded in
+   The full suite does not run on 3.14 in CI: it would add another strict suite to every run.
+3. **CI, lowest admitted dependencies.** The job `core-floors` installs the built wheel on Python
+   3.12 with every direct dependency at the floor that `pyproject.toml` declares
+   ([scripts/dependency_floors.py](../scripts/dependency_floors.py)) and fails unless exactly
+   these versions are installed. It then runs the three examples, checks that a usage error
+   exits with 2, and runs the full strict suite in four shards against the installed wheel. The
+   test tools and the transitive dependencies are not at their lowest versions (#58).
+4. **Measured combinations.** A full strict suite run in a disposable environment, recorded in
    the table below with its revision. Repeat it for the affected rows when a dependency range,
    the Python window, or the isolation code changes.
-4. **Containers.** The `isolation-container` job on every push and pull request, or its steps by
+5. **Containers.** The `isolation-container` job on every push and pull request, or its steps by
    hand on an AppArmor host, when the image, bubblewrap, or the security profile changes.
 
 Widening a range or the Python window needs a recorded run for the new combination first.
@@ -112,3 +124,8 @@ on Python 3.14 (step 2). A fresh installation on 2026-11-10 resolved pikepdf 10.
 and 3.14.9. Iceshelf's vendored 0.1.0a17 wheel passed `native_smoke.py` and the reference
 consumer as of `6ed79f6` on Python 3.14.9 with pypdfium2 5.14.0; the reference consumer and
 `error_report_smoke.py` need 0.1.0a20 since they use the error codes of #187.
+
+All floors together (pikepdf 10.10, pillow 13, pydantic 2.12, pypdfium2 5.14.0, typer 0.19, and
+zxing-cpp 3.1.1 on Python 3.12) passed the full strict suite on 2026-12-26 in an Ubuntu 24.04
+container (bubblewrap 0.9.0, Tesseract 5.3.4) with 3892 passed and 4 skipped (#58). Since then
+the CI job `core-floors` repeats that run on every functional change (step 3).

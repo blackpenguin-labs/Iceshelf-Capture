@@ -82,19 +82,21 @@ documentation file. It waits for no other job and runs on every non-draft change
 
 `core` is an aggregator (`if: always()`), not the strict suite itself: it runs no tests of its
 own. On a code run it passes only when `scope`, all four `core-tests` shards (the strict suite),
-and `core-checks` (file size limit, lint, OCR evaluation, and wheel smokes) all succeeded. On a
+`core-checks` (file size limit, lint, OCR evaluation, and wheel smokes), and all four
+`core-floors` shards (the strict suite and the examples against the installed wheel with the
+lowest admitted direct dependencies) succeeded. On a
 documentation-only run `core` still executes and passes because `scope` succeeded with
-`code=false` and `core-tests` and `core-checks` were skipped; a green `core` on a
+`code=false` and `core-tests`, `core-checks`, and `core-floors` were skipped; a green `core` on a
 documentation-only run is therefore not evidence of executed native or strict tests. On a draft
 pull request `core` fails on purpose (#26) so no green `core` is left behind for the ready run's
 head; mark the PR "Ready for review" to start the full run.
 
 | Run kind | Executes | Passes by skip | Evidence to cite |
 | --- | --- | --- | --- |
-| Draft PR | `Secret scan (gitleaks)`, `core` (fails on purpose, #26) | `scope`, `fast`, `core-tests` (4 shards), `core-checks`, `isolation-preflight`, `isolation-container` (2 legs), `docs` | None; mark "Ready for review" to run CI. |
-| Documentation-only (`scope` outputs `code=false`) | `scope`, `fast`, `core` (aggregator; passes on skip of `core-tests` and `core-checks`), `docs`, `Secret scan (gitleaks)` | `core-tests` (4 shards), `core-checks`, `isolation-preflight`, `isolation-container` (2 legs) | `scope` (`code=false`), `fast`, `docs`, `Secret scan (gitleaks)` with head commit and run/job IDs. Never cite `core` or `isolation-preflight` as executed native or strict tests. |
-| Code (`scope` outputs `code=true`, failed `scope`, unknown base, or `workflow_dispatch`) | `scope`, `fast`, `core-tests` (4 shards), `core-checks`, `core` (aggregator), `isolation-preflight`, `isolation-container` (2 legs), `docs`, `Secret scan (gitleaks)` | None | All six required checks (`scope`, `fast`, `core`, `isolation-preflight`, `docs`, `Secret scan (gitleaks)`) plus `isolation-container`, with head commit and run/job IDs. |
-| Release (merged `main` commit for a handover wheel; version bump in `pyproject.toml` sets `code=true`) | Same as Code: `scope`, `fast`, `core-tests` (4 shards), `core-checks`, `core` (aggregator), `isolation-preflight`, `isolation-container` (2 legs), `docs`, `Secret scan (gitleaks)` | None | All six required checks on `source_commit` (`scope` with `code=true`, `fast`, `core` backed by executed `core-tests` and `core-checks`, `isolation-preflight`, `docs`, `Secret scan (gitleaks)`) in the [release record](docs/rollout.md#3-release-record-template-capture-side). |
+| Draft PR | `Secret scan (gitleaks)`, `core` (fails on purpose, #26) | `scope`, `fast`, `core-tests` (4 shards), `core-checks`, `core-floors` (4 shards), `isolation-preflight`, `isolation-container` (2 legs), `docs` | None; mark "Ready for review" to run CI. |
+| Documentation-only (`scope` outputs `code=false`) | `scope`, `fast`, `core` (aggregator; passes on skip of `core-tests`, `core-checks`, and `core-floors`), `docs`, `Secret scan (gitleaks)` | `core-tests` (4 shards), `core-checks`, `core-floors` (4 shards), `isolation-preflight`, `isolation-container` (2 legs) | `scope` (`code=false`), `fast`, `docs`, `Secret scan (gitleaks)` with head commit and run/job IDs. Never cite `core` or `isolation-preflight` as executed native or strict tests. |
+| Code (`scope` outputs `code=true`, failed `scope`, unknown base, or `workflow_dispatch`) | `scope`, `fast`, `core-tests` (4 shards), `core-checks`, `core-floors` (4 shards), `core` (aggregator), `isolation-preflight`, `isolation-container` (2 legs), `docs`, `Secret scan (gitleaks)` | None | All six required checks (`scope`, `fast`, `core`, `isolation-preflight`, `docs`, `Secret scan (gitleaks)`) plus `isolation-container`, with head commit and run/job IDs. |
+| Release (merged `main` commit for a handover wheel; version bump in `pyproject.toml` sets `code=true`) | Same as Code: `scope`, `fast`, `core-tests` (4 shards), `core-checks`, `core-floors` (4 shards), `core` (aggregator), `isolation-preflight`, `isolation-container` (2 legs), `docs`, `Secret scan (gitleaks)` | None | All six required checks on `source_commit` (`scope` with `code=true`, `fast`, `core` backed by executed `core-tests`, `core-checks`, and `core-floors`, `isolation-preflight`, `docs`, `Secret scan (gitleaks)`) in the [release record](docs/rollout.md#3-release-record-template-capture-side). |
 
 Documentation means `docs/`, `openwiki/`, `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`,
 `SECURITY.md`, `.github/ISSUE_TEMPLATE/`, and `.github/pull_request_template.md`. `README.md` is
@@ -104,8 +106,8 @@ documentation file belongs in the `fast` list; `tests/test_ci_workflow.py` fails
 that joins a path under `docs/` and is missing there. After a workflow change, run
 `scripts/check-workflows.sh` (pinned, checksum-verified actionlint, cached under
 `~/.cache/iceshelf-capture/`; set `ACTIONLINT` to use another binary) and
-`uv run --no-sync pytest tests/test_ci_workflow.py tests/test_ci_pinned_leg.py`, which runs
-the scope rule against synthetic changes of every path class.
+`uv run --no-sync pytest tests/test_ci_workflow.py tests/test_ci_core_shards.py
+tests/test_ci_pinned_leg.py tests/test_ci_floors_leg.py`, which runs the scope rule against synthetic changes of every path class.
 
 Tests use synthetic PDFs and default to `limits-only` workers locally; CI runs them with
 `ICESHELF_CAPTURE_TEST_ISOLATION=strict`. Hosts without bubblewrap or user namespaces skip the sandbox

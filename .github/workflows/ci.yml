@@ -18,7 +18,7 @@ jobs:
   scope:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     # #98, #11, #30: a change that only touches documentation skips core-tests, core-checks,
-    # isolation-preflight, and isolation-container; core then passes on their skip.
+    # core-floors, isolation-preflight, and isolation-container; core then passes on their skip.
     # Documentation is docs/**, openwiki/**, AGENTS.md, CLAUDE.md,
     # CONTRIBUTING.md, SECURITY.md, .github/ISSUE_TEMPLATE/**, and
     # .github/pull_request_template.md. README.md is the package's readme and becomes wheel
@@ -85,6 +85,7 @@ jobs:
           uv run --no-sync pytest
           tests/test_ci_workflow.py
           tests/test_ci_pinned_leg.py
+          tests/test_ci_floors_leg.py
           tests/test_consumer_contract.py
           tests/test_error_catalogue.py
           tests/test_license_inventory.py
@@ -281,45 +282,116 @@ jobs:
           "$env/bin/python" "$GITHUB_WORKSPACE/examples/error_report_smoke.py" sample.pdf \
             errors-5.14.0 | tee errors-5.14.0.json
 
+  core-floors:
+    needs: scope
+    # #58: pyproject.toml admits dependency ranges, and nothing above runs their lower end: the
+    # shards use uv.lock, the fresh installations select the newest releases. This job installs
+    # the built wheel on Python 3.12 with every direct runtime dependency at its declared floor
+    # and runs the whole strict suite against that installation, not against src/. It has the
+    # shards, the provisioning, and the probe of core-tests, and core needs all of its legs.
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      # ADR 0002: the suite runs through strict workers; strict tests fail rather than skip.
+      # Missing Tesseract data fails the marked OCR tests under CI=true (#110).
+      ICESHELF_CAPTURE_TEST_ISOLATION: strict
+      ICESHELF_CAPTURE_TEST_SHARD: ${{ matrix.shard }}/4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Provision isolation prerequisites and Tesseract on this runner
+        run: scripts/ci-install-isolation.sh
+      - name: Probe isolation prerequisites on this runner
+        run: scripts/isolation-preflight.sh
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.23"
+          enable-cache: true
+      - run: uv build --wheel
+      - name: Install the wheel with the lowest admitted direct dependencies
+        shell: bash
+        # The test tools come from uv.lock. A floor that was never released fails the
+        # installation, and the check fails unless the installed versions equal the floors.
+        run: |
+          env="$RUNNER_TEMP/capture-floors"
+          uv venv "$env" --python 3.12
+          "$env/bin/python" scripts/dependency_floors.py > "$RUNNER_TEMP/floors.txt"
+          uv export --locked --only-group dev --no-hashes --output-file "$RUNNER_TEMP/dev.txt"
+          uv pip install --python "$env/bin/python" dist/*.whl \
+            -r "$RUNNER_TEMP/floors.txt" -r "$RUNNER_TEMP/dev.txt"
+          "$env/bin/python" scripts/dependency_floors.py --check
+      - name: Examples and a usage error outside the source tree
+        shell: bash
+        run: |
+          env="$RUNNER_TEMP/capture-floors"
+          mkdir "$RUNNER_TEMP/floors-smoke"
+          cd "$RUNNER_TEMP/floors-smoke"
+          "$env/bin/python" "$GITHUB_WORKSPACE/examples/make_sample.py" sample.pdf
+          "$env/bin/python" "$GITHUB_WORKSPACE/examples/native_smoke.py" sample.pdf --ocr eng
+          mkdir host errors
+          "$env/bin/python" "$GITHUB_WORKSPACE/examples/neutral_consumer.py" sample.pdf host
+          test -s host/job/run/COMPLETE
+          "$env/bin/python" "$GITHUB_WORKSPACE/examples/error_report_smoke.py" sample.pdf errors
+          status=0
+          "$env/bin/iceshelf-capture" inspect || status=$?
+          test "$status" -eq 2
+      - name: Tests against the installed wheel (strict, parallel, one shard)
+        shell: bash
+        run: |
+          env="$RUNNER_TEMP/capture-floors"
+          "$env/bin/python" -c "import iceshelf_capture as c, sys; assert c.__file__.startswith(sys.prefix), c.__file__"
+          workers=$(nproc)
+          workers=$(( workers < 1 ? 1 : workers > 4 ? 4 : workers ))
+          echo "xdist workers: $workers, shard: $ICESHELF_CAPTURE_TEST_SHARD"
+          "$env/bin/python" -m pytest -n "$workers"
+
   core:
     # The required check (#30). It runs no code of its own: it passes only when every strict
-    # shard and core-checks succeeded, or when scope succeeded and found a documentation-only
-    # change and both were skipped by their `if`. A failed, cancelled, or unexpectedly skipped
-    # job fails core, and so does a failed scope job. always() keeps core from being skipped,
-    # since a skipped job would report success to the required check.
+    # shard, core-checks, and every core-floors leg succeeded, or when scope succeeded and found
+    # a documentation-only change and all were skipped by their `if`. A failed, cancelled, or
+    # unexpectedly skipped job fails core, and so does a failed scope job. always() keeps core
+    # from being skipped, since a skipped job would report success to the required check.
     # #26: on a draft every other job is skipped, so core fails there on purpose. GitHub creates
     # the ready run's core check only when its shards finish, so until then the head's core
     # result is the draft's; failing it means a draft run never leaves a green core behind.
     # Observed on PR #32: the draft core failed at 08:47Z, stayed the head's core result after
     # "Ready for review", and the ready run's core replaced it at 08:54Z.
-    needs: [scope, core-tests, core-checks]
+    needs: [scope, core-tests, core-checks, core-floors]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Every strict shard and core-checks succeeded, or the change is documentation only
+      - name: Every part of core succeeded, or the change is documentation only
         shell: bash
         env:
           SCOPE: ${{ needs.scope.result }}
           CODE: ${{ needs.scope.outputs.code }}
           TESTS: ${{ needs.core-tests.result }}
           CHECKS: ${{ needs.core-checks.result }}
+          FLOORS: ${{ needs.core-floors.result }}
           DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
         run: |
-          echo "scope=$SCOPE code=$CODE core-tests=$TESTS core-checks=$CHECKS"
+          echo "scope=$SCOPE code=$CODE core-tests=$TESTS core-checks=$CHECKS core-floors=$FLOORS"
           if [ "$DRAFT" = true ]; then
             echo "::error::Draft pull request: CI runs after 'Ready for review' (#26)."
             exit 1
           fi
           if [ "$SCOPE" = success ] && [ "$CODE" = false ]; then
-            [ "$TESTS" = skipped ] && [ "$CHECKS" = skipped ] && exit 0
+            [ "$TESTS" = skipped ] && [ "$CHECKS" = skipped ] && [ "$FLOORS" = skipped ] && exit 0
           fi
-          [ "$SCOPE" = success ] && [ "$TESTS" = success ] && [ "$CHECKS" = success ]
+          [ "$SCOPE" = success ] && [ "$TESTS" = success ] && [ "$CHECKS" = success ] \
+            && [ "$FLOORS" = success ]
 
   isolation-preflight:
     # ADR 0002: provision and verify the strict-isolation prerequisites of a GitHub-hosted
     # Ubuntu 24.04 runner as a check of its own. This job and the strict jobs run on different
-    # VMs, so core-tests and core-checks provision and probe their own runners with the same two
+    # VMs, so the core-* jobs provision and probe their own runners with the same two
     # scripts before they install anything else. #11: like them, it is skipped for a
     # documentation-only change, and a failed scope job still runs it. Measured 2026-12-07:
     # 19 s, of which provisioning takes 13 s.

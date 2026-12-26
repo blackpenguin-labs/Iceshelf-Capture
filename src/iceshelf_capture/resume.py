@@ -7,8 +7,10 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from iceshelf_capture import __version__
+from iceshelf_capture.artifact_store import unexpected_control_entry
 from iceshelf_capture.errors import CaptureError, IsolationError, output_invalid
 from iceshelf_capture.journal import (
+    LOCK_NAME,
     MAX_JOURNAL_BYTES,
     Completed,
     JournalState,
@@ -214,6 +216,23 @@ class Run:
         )
 
 
+def _refuse_blocked(output_dir: Path) -> None:
+    """Read-only: refuse a finished run and the control entries that block it for status."""
+    state = read_journal(output_dir)
+    if (output_dir / "COMPLETE").exists() or state.completed is not None:
+        raise completed_error(output_dir)
+    try:
+        unexpected = unexpected_control_entry(output_dir)
+    except CaptureError:
+        raise CaptureError(
+            "Resume blocked: the artifact index is invalid.", code="RUN_BLOCKED"
+        ) from None
+    if unexpected:
+        raise CaptureError(
+            "Resume blocked: unexpected entry in the control directory.", code="RUN_BLOCKED"
+        )
+
+
 @contextmanager
 def resume_lock(output_dir: Path, resume: bool):
     """Fail fast before inventory and hold the lock throughout resume preflight."""
@@ -228,10 +247,11 @@ def resume_lock(output_dir: Path, resume: bool):
     # Do not create control files for a missing journal.
     if not (control / "journal.jsonl").is_file():
         raise CaptureError("Resume blocked: the run journal is missing.", code="RUN_BLOCKED")
+    # Taking the lock creates a missing lock file, which would already change a blocked run.
+    if not os.path.lexists(control / LOCK_NAME):
+        _refuse_blocked(output_dir)
     with writer_lock(output_dir):
-        state = read_journal(output_dir)
-        if (output_dir / "COMPLETE").exists() or state.completed is not None:
-            raise completed_error(output_dir)
+        _refuse_blocked(output_dir)
         yield
 
 

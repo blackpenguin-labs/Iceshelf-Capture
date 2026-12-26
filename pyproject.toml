@@ -11,12 +11,12 @@ license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.12"
 dependencies = [
-  "pikepdf>=9.5,<11",
+  "pikepdf>=10.10,<11",
   "pillow>=13,<14",
-  "pydantic>=2.10,<3",
+  "pydantic>=2.12,<3",
   "pypdfium2>=5.14,<5.16",
-  "typer>=0.15,<1",
-  "zxing-cpp>=3.1,<4",
+  "typer>=0.19,<1",
+  "zxing-cpp>=3.1.1,<4",
 ]
 
 [project.scripts]

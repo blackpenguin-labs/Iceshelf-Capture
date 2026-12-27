@@ -7,9 +7,7 @@ same text upside down. It also reads lines that run crosswise, by turning them i
 confidence alone cannot separate 0 from 90 degrees; the shape of the line boxes does.
 """
 
-import math
-
-from iceshelf_capture.geometry import original_pixel, point_to_pixel
+from iceshelf_capture.geometry import original_pixel, point_to_pixel, renderable
 from iceshelf_capture.models_observation import (
     Observation,
     OrientationComparison,
@@ -159,11 +157,8 @@ def matches_page(item: Observation, applied: int, lines, *, truncated: bool) -> 
     used = next(
         (each for each in item.orientation_comparison.readings if each.degrees == applied), None
     )
-    if used is None:
+    if used is None or not renderable(item.raster):
         return False
-    left, bottom, right, top = item.raster.crop_box
-    if not (0 < right - left < math.inf and 0 < top - bottom < math.inf):
-        return False  # The raster shows no region of the page.
     try:
         boxes = [
             (line.value, _pixel_box(line, item.raster, applied), line.confidence) for line in lines

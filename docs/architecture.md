@@ -858,19 +858,20 @@ OSD result is read once, as before. The rule `ocr-comparison/1`:
    does not count.
 2. With fewer than `min_characters` in total, stop: undecided.
 3. If most characters are crosswise, read the page at 90 and 270, else at 180.
-4. The reading with the highest confidence wins if it has at least `min_characters` (default
-   20), a confidence of at least `min_confidence` (default 0.6), a lead of at least
-   `min_difference` (default 0.3) over the other direction, at most half as many crosswise as
-   other characters, and if the other direction was read with at least half as many characters.
-   Otherwise the page stays undecided. Confidences count with six decimals, so 0.7 leads 0.4 by
-   exactly 0.3.
+4. The two directions of that axis compete; after a crosswise first reading, that reading itself
+   does not. The one with the higher confidence wins if it has at least `min_characters` (default
+   20), a confidence of at least `min_confidence` (default 0.6), a lead of at least `min_difference`
+   (default 0.3) over the other direction, at most half as many crosswise as other characters, and
+   if the other direction was read with at least half as many characters. Otherwise the page stays
+   undecided. Confidences count with six decimals, so 0.7 leads 0.4 by exactly 0.3.
 5. A reading that hit the OCR output bound (`truncated`) covers only a part of the page. With one
    such reading the page stays undecided.
 
-A decided page is processed as if OSD had been certain: the raster is turned, the winning
-reading becomes the page text without another pass, skew is measured, and `propose` adds the
-`rotate` action with this evidence. An undecided page behaves as without the option:
-`uncertain_orientation`, no turn. The raw OSD fields keep their measured values in every case.
+A decided page is processed as if OSD had been certain: the raster is turned, the winning reading
+becomes the page text without another pass, skew is measured, and for a correction other than 0
+`propose` adds the `rotate` action with this evidence. An undecided page behaves as without the
+option: `uncertain_orientation`, no turn. The raw OSD fields keep their measured values in every
+case.
 
 The orientation observation records the rule, the measurements of every reading, and the decision in
 `orientation_comparison`. The parent process recomputes the decision from the measurements and the
@@ -880,7 +881,8 @@ the page's OCR lines: their text, confidences, and corners on the upright raster
 the stored numbers. The other readings leave no lines behind, so their numbers are the worker's
 word. These checks hold for worker answers, for cached results, and again when `propose` or a
 text-layer plan takes up stored observations of a profile with this section. A successful worker
-answer never calls a page incomplete, and it holds a comparison only if the request allowed one.
+answer never calls a page incomplete, and it holds a comparison only if the request allowed one. A
+stored incomplete page is taken up only as the parent records it: without lines, turn, or angle.
 
 A page is read up to three times, so a job of such a profile holds one page instead of two. If it
 exceeds its time or memory limit, the parent reads the page once more without the comparison. If

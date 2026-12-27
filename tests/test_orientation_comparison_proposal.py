@@ -7,6 +7,7 @@ from iceshelf_capture.models_observation import Engine
 from iceshelf_capture.models_recognition import GeometryRules, OCRRules
 from iceshelf_capture.proposals import propose
 from tests.test_orientation_comparison import (
+    RASTER,
     REVIEW,
     RULES,
     UNDECIDED,
@@ -22,14 +23,15 @@ from tests.test_proposals import profile as _separator_profile
 separator_profile = _separator_profile
 
 
-def proposal(tmp_path, base, items):
+def proposal(tmp_path, base, items, pages=1):
     policy = base.model_copy(
         update={
             "geometry": GeometryRules(skew=False, ocr_comparison=RULES),
             "ocr": OCRRules(languages=("deu",)),
+            "dpi": RASTER.dpi,
         }
     )
-    path = pdf(tmp_path, 1)
+    path = pdf(tmp_path, pages)
     obs = observations(path, policy, [()])
     binding = {
         "source_page_id": f"sha256:{obs.source_sha256}:page:1",
@@ -76,6 +78,9 @@ def test_an_undecided_page_still_blocks(tmp_path, separator_profile):
         page_items()[:1],  # no text source and no lines at all
         [*page_items(), page_items()[1]],  # two text sources
         page_items(None, applied=0, review=REVIEW),  # the due comparison is gone
+        page_items()[1:],  # the orientation is gone, but its turn was applied
+        page_items(UNDECIDED, applied=0, review=REVIEW)[1:],
+        [],  # a covered page without any observation
         page_items(
             lines=[line(180).model_copy(update={"engine": Engine(name="x", version="1")})] * 5
         ),
@@ -100,3 +105,14 @@ def test_a_proposal_does_not_trust_a_comparison_its_page_contradicts(
 ):
     with pytest.raises(CaptureError, match="[Oo]rientation evidence"):
         proposal(tmp_path, separator_profile, items)
+
+
+def test_a_page_that_the_set_does_not_cover_is_reported_and_not_refused(
+    tmp_path, separator_profile
+):
+    result = proposal(tmp_path, separator_profile, page_items(), pages=2)
+    assert result.layout is None and len(rotations(result)) == 1
+    assert {(each.reason, each.source_page_id) for each in result.review} >= {
+        ("missing_observations", None),
+        ("uncertain_orientation", "input-1:page:2"),
+    }

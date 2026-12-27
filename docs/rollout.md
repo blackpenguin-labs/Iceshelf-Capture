@@ -1,6 +1,6 @@
 # Capture rollout and rollback runbook
 
-Status: current, for package `0.2.0a3`.
+Status: current, for package `0.2.0a4`.
 This runbook covers the Capture-owned side of rolling out a new wheel into a host application,
 rolling back to the previous wheel, recording a Capture release, and pointing operators to known
 limits and the human review path.
@@ -56,6 +56,22 @@ row for the promoter applies unchanged.
 Compose now accepts `min_fit_scale` and defaults to 0.95. A scale below 0.98 emits
 `plan/6` and `manifest/6`. Update readers before moving the pin. A rollback to 0.2.0a2
 cannot read those runs. See the [consumer migration note](consumer-contract.md#deskew-fitting-in-020a3).
+
+### Changes in 0.2.0a4
+
+`0.2.0a4` keeps every name, schema, and error code of `0.2.0a3`. A host needs no adapter change,
+but its lockfile must satisfy the new floors. What a host can notice:
+
+- **Dependency floors** (#58): pikepdf 10.10, pydantic 2.12, typer 0.19, and zxing-cpp 3.1.1
+  ([runtime compatibility](compatibility.md#supported-window)).
+- **Refused input:** a PDF whose page entries have the wrong type is `INPUT_REJECTED` instead of
+  `WORKER_CRASH` ([PDF support](pdf-support.md)); the promoter quarantines it and continues.
+- **Resume** (#56): `apply --resume` refuses every run that `status` reports as `blocked`, with
+  `RUN_BLOCKED` and before it changes the run directory.
+- **CPU limit** (#57): under strict isolation a worker stopped by the CPU limit is
+  `RESOURCE_LIMIT` instead of `WORKER_CRASH`, as in `limits-only`.
+- **Sandbox:** the seccomp filter also denies `open_tree_attr`. The container profiles in
+  `deploy/container/` do not change.
 
 ### Before building the handover wheel
 
@@ -330,7 +346,7 @@ release_record:
   capture:
     repository: "blackpenguin-labs/iceshelf-capture"
     source_commit: "<40-char merged main SHA>"
-    package_version: "<pyproject.toml / iceshelf_capture.__version__, e.g. 0.2.0a3>"
+    package_version: "<pyproject.toml / iceshelf_capture.__version__, e.g. 0.2.0a4>"
     handover_wheel:
       file_name: "iceshelf_capture-<version>-py3-none-any.whl"
       sha256: "<sha256 from scripts/build-handoff-wheel.sh>"

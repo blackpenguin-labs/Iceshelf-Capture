@@ -255,7 +255,7 @@ def page_items(
     ]
 
 
-COMPARED = profile(ocr_comparison=RULES)
+COMPARED = profile(ocr_comparison=RULES).model_copy(update={"dpi": RASTER.dpi})
 
 
 CROSSWISE = {"value": "quer", "box": (100, 20, 110, 90)}
@@ -396,12 +396,30 @@ def test_the_evaluation_fails_when_a_page_lost_its_comparison():
 
 
 @pytest.mark.parametrize(
-    "crop",
-    [(0, 0, 0, 200), (0, 0, 100, 0), (100, 0, 0, 200), (0, 0, INF, 200), (0, -INF, 100, 200)],
+    "changes",
+    [
+        {"crop_box": (0, 0, 0, 200)},
+        {"crop_box": (0, 0, 100, 0)},
+        {"crop_box": (100, 0, 0, 200)},
+        {"crop_box": (0, 0, INF, 200)},
+        {"crop_box": (0, -INF, 100, 200)},
+        # The visible region lies inside the MediaBox.
+        {"media_box": (0, 0, 10, 10)},
+        {"media_box": (1, 0, 100, 200)},
+        {"media_box": (0, 1, 100, 200)},
+        {"media_box": (0, 0, 99, 200)},
+        {"media_box": (0, 0, 100, 199)},
+        {"media_box": (-INF, 0, 100, 200)},
+        {"media_box": (0, 0, 100, INF)},
+        # The size follows from the region, its rotation, and the resolution of the profile.
+        {"width_px": 140},
+        {"rotation_clockwise": 90},
+        {"dpi": 200, "width_px": 278, "height_px": 556},
+    ],
 )
 @pytest.mark.parametrize("empty", [False, True])
-def test_a_raster_without_a_visible_region_is_rejected(crop, empty):
-    raster = RASTER.model_copy(update={"crop_box": crop})
+def test_a_raster_that_the_renderer_cannot_produce_is_rejected(changes, empty):
+    raster = RASTER.model_copy(update=changes)
     page = (
         page_items(evidence(reading(0, 0)), applied=0, review=REVIEW, lines=[])
         if empty

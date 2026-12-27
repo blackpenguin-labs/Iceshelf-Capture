@@ -25,6 +25,7 @@ from iceshelf_capture.orientation_comparison import STOPPED
 from iceshelf_capture.pdf_io import _snapshot
 from iceshelf_capture.publication import sha256
 from iceshelf_capture.recognition_cache import artifact_key, code_reader, load_page, reusable
+from iceshelf_capture.recognition_geometry import check_geometry, incomplete_geometry
 from iceshelf_capture.worker_protocol import RecognitionEngines, WorkerRequest, WorkerSuccess
 from iceshelf_capture.worker_runner import inventory_snapshot_result, run_worker, staged_job
 
@@ -33,6 +34,8 @@ MAX_JOB_PAGES = 25
 MAX_OCR_JOB_PAGES = 2
 # An orientation comparison reads a page up to three times (#85).
 MAX_COMPARISON_JOB_PAGES = 1
+# After these failures the parent records the page as incomplete instead of failing the run.
+LIMIT_CODES = ("WORKER_TIMEOUT", "RESOURCE_LIMIT")
 
 
 def _estimated_pixels(page: SourcePage, dpi: float) -> int:
@@ -108,8 +111,6 @@ def _check_shape(result: ObservationSet, profile: RecognitionProfile) -> None:
             and any(o.kind == "ocr_text" for o in items)
         ):
             raise IsolationError("WORKER_PROTOCOL")
-        from iceshelf_capture.recognition_geometry import check_geometry
-
         check_geometry(items, profile)
         template = profile.zones
         active = template is not None and (template.pages is None or page in template.pages)
@@ -175,22 +176,59 @@ def _check_ocr(result: ObservationSet, engine: Engine, profile=None) -> None:
             raise IsolationError("WORKER_PROTOCOL")
 
 
+def _incomplete_page(profile, digest, page, ref, engine, code) -> tuple[Observation, ...]:
+    """What the parent records for a page that the worker limits stopped: nothing measured."""
+    return (
+        *incomplete_geometry(profile, digest, page, ref, engine, code),
+        Observation(
+            kind="text_source",
+            source_page_id=f"sha256:{digest}:page:{page}",
+            source_sha256=digest,
+            profile=ref,
+            engine=engine,
+            text_source=TextSource(
+                page_class=None,
+                character_count=None,
+                image_coverage=None,
+                decision="ocr",
+                status="incomplete",
+            ),
+            review=(code,),
+        ),
+    )
+
+
 def check_stored_comparison(result: ObservationSet, page: int, profile) -> None:
     """Hold a page of a stored set to the checks of a cached one when OCR may decide its turn.
 
-    A comparison that was due and is missing is a contradiction too. A page that the worker
-    limits left incomplete has neither text nor a comparison, so there is nothing to hold.
+    A comparison that was due and is missing is a contradiction too, and so is a missing
+    orientation. An incomplete page passes only as the parent records it, without a measurement.
     """
     items = tuple(o for o in result.observations if o.source_page_id.endswith(f":page:{page}"))
     enabled = profile.geometry is not None and profile.geometry.ocr_comparison is not None
-    incomplete = any(o.text_source and o.text_source.status == "incomplete" for o in items)
-    if (not enabled or incomplete) and all(o.orientation_comparison is None for o in items):
+    if not enabled and all(o.orientation_comparison is None for o in items):
         return
+    if not items and page not in result.pages:
+        return  # The set does not cover this page; its reader reports that.
+    sources = [o for o in items if o.kind == "text_source"]
+    incomplete = any(o.text_source.status == "incomplete" for o in sources)
     single = result.model_copy(update={"pages": (page,), "observations": items})
     try:
+        if incomplete:
+            source = sources[0]
+            check_geometry(items, profile)
+            if not any(
+                items
+                == _incomplete_page(
+                    profile, result.source_sha256, page, source.profile, source.engine, code
+                )
+                for code in LIMIT_CODES
+            ):
+                raise IsolationError("WORKER_PROTOCOL")
+            return
         _check_shape(single, profile)
         # A comparison needs an OCR profile, and that leaves exactly one text source.
-        _check_ocr(single, next(o.engine for o in items if o.kind == "text_source"), profile)
+        _check_ocr(single, sources[0].engine, profile)
     except IsolationError:
         raise CaptureError(
             "Orientation evidence contradicts its comparison, its page, or the profile."
@@ -291,33 +329,14 @@ def recognize_pdf(
                     _check_ocr(result, engine, profile)
                 return result.observations
             except IsolationError as error:
-                if not profile.ocr or error.code not in ("WORKER_TIMEOUT", "RESOURCE_LIMIT"):
+                if not profile.ocr or error.code not in LIMIT_CODES:
                     raise
                 if len(pages) > 1:
                     return tuple(o for page in pages for o in execute((page,)))
                 if compare:
                     # The comparison is optional evidence; the page text is not.
                     return execute(pages, compare=False)
-                from iceshelf_capture.recognition_geometry import incomplete_geometry
-
-                return (
-                    *incomplete_geometry(profile, digest, pages[0], ref, engine, error.code),
-                    Observation(
-                        kind="text_source",
-                        source_page_id=f"sha256:{digest}:page:{pages[0]}",
-                        source_sha256=digest,
-                        profile=ref,
-                        engine=engine,
-                        text_source=TextSource(
-                            page_class=None,
-                            character_count=None,
-                            image_coverage=None,
-                            decision="ocr",
-                            status="incomplete",
-                        ),
-                        review=(error.code,),
-                    ),
-                )
+                return _incomplete_page(profile, digest, pages[0], ref, engine, error.code)
 
         for pages in plan_jobs(
             pending,

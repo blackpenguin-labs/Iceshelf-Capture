@@ -73,6 +73,18 @@ def expected_size(crop_box: Box, rotation: int, dpi: float) -> tuple[int, int]:
     return (height, width) if rotation in (90, 270) else (width, height)
 
 
+def renderable(geometry: RasterGeometry) -> bool:
+    """Whether the renderer can produce this raster: a visible region inside a finite MediaBox."""
+    media, crop = geometry.media_box, geometry.crop_box
+    return (
+        all(math.isfinite(value) for value in (*media, *crop))
+        and media[0] <= crop[0] < crop[2] <= media[2]
+        and media[1] <= crop[1] < crop[3] <= media[3]
+        and expected_size(crop, geometry.rotation_clockwise, geometry.dpi)
+        == (geometry.width_px, geometry.height_px)
+    )
+
+
 def _unrotated(geometry: RasterGeometry) -> tuple[float, float, float, float]:
     """Unrotated raster size and the effective per-axis scale (pixels per point).
 

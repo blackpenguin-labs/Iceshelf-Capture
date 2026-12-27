@@ -1,6 +1,7 @@
 """An uncertain OSD result is decided by reading the page in both directions (#85)."""
 
 import io
+from types import SimpleNamespace
 
 import pikepdf
 import pytest
@@ -8,8 +9,9 @@ import pytest
 from corpus.eval_orientation import rotated
 from corpus.orientation_pages import pages
 from corpus.scansim import Distortion, simulate
-from iceshelf_capture import recognition
-from iceshelf_capture.errors import IsolationError
+from iceshelf_capture import recognition, textlayer_planning
+from iceshelf_capture.errors import CaptureError, IsolationError
+from iceshelf_capture.models_observation import Engine
 from iceshelf_capture.models_recognition import (
     AnchorSpec,
     GeometryRules,
@@ -251,31 +253,31 @@ def test_a_reading_beyond_the_output_bound_decides_nothing(tmp_path, monkeypatch
     assert find(result, "text_source").text_source.orientation_applied == 0
 
 
-def test_a_text_layer_plan_checks_the_comparison_of_its_observations(tmp_path):
-    from types import SimpleNamespace
-
-    from iceshelf_capture.errors import CaptureError
-    from iceshelf_capture.textlayer_planning import observations
-
-    path, policy = scan(tmp_path, "receipt", 180), profile()
-    result = recognition.recognize_pdf(path, policy)
+def stored_observations(tmp_path, result, policy):
+    """What the text-layer plan reads from a stored set."""
     source = SimpleNamespace(sha256=result.source_sha256, page_count=1)
     manifest = SimpleNamespace(inputs=[SimpleNamespace(source=source)])
     stored = tmp_path / "observations.json"
     stored.write_text(result.model_dump_json())
-    bound, pages = observations([stored], manifest, (policy,))
+    return textlayer_planning.observations([stored], manifest, (policy,))
+
+
+def test_a_text_layer_plan_checks_the_comparison_of_its_observations(tmp_path):
+    path, policy = scan(tmp_path, "receipt", 180), profile()
+    result = recognition.recognize_pdf(path, policy)
+    bound, pages = stored_observations(tmp_path, result, policy)
     assert len(bound) == len(pages) == 1
     line, orientation = find(result, "ocr_text"), find(result, "orientation")
     for forged in (
         replaced(result, line, confidence=line.confidence / 2),
         replaced(result, orientation, orientation_comparison=None),
     ):
-        stored.write_text(forged.model_dump_json())
         with pytest.raises(CaptureError, match="Orientation evidence"):
-            observations([stored], manifest, (policy,))
+            stored_observations(tmp_path, forged, policy)
 
 
-def test_an_incomplete_page_of_a_comparison_profile_stays_usable(tmp_path, monkeypatch):
+@pytest.mark.parametrize("code", ["WORKER_TIMEOUT", "RESOURCE_LIMIT"])
+def test_an_incomplete_page_passes_only_as_the_parent_records_it(tmp_path, monkeypatch, code):
     path, run = scan(tmp_path, "receipt", 180), recognition.run_worker
     # Such a page has no zone results either.
     anchors = tuple(
@@ -287,19 +289,53 @@ def test_an_incomplete_page_of_a_comparison_profile_stays_usable(tmp_path, monke
         zones=(ZoneSpec(name="field", box=(60, 60, 200, 80), source="ocr"),),
     )
     policy = profile().model_copy(update={"zones": template})
+    complete = recognition.recognize_pdf(path, policy)
 
     def limited(request, **kwargs):
         if request.operation == "recognize":
-            raise IsolationError("WORKER_TIMEOUT")
+            raise IsolationError(code)
         return run(request, **kwargs)
 
     monkeypatch.setattr(recognition, "run_worker", limited)
     result = recognition.recognize_pdf(path, policy)
-    assert find(result, "text_source").text_source.status == "incomplete"
     monkeypatch.setattr(recognition, "run_worker", run)
+    # The set is stored and read again, as a host does it.
+    result = type(result).model_validate_json(result.model_dump_json())
+    source, orientation = find(result, "text_source"), find(result, "orientation")
+    assert source.text_source.status == "incomplete"
     proposal = propose([path], [result], policy)
     assert not [each for each in proposal.actions if each.operation == "rotate"]
     assert "uncertain_orientation" in {each.reason for each in proposal.notices}
+    stored_observations(tmp_path, result, policy)
+
+    done, read = find(complete, "text_source"), find(complete, "ocr_text")
+    measured = find(complete, "orientation")
+    assert done.text_source.orientation_applied == 180
+    unfinished = done.text_source.model_copy(update={"status": "incomplete"})
+    without = replaced(complete, measured, orientation_comparison=None, review=(code,))
+    turned = source.text_source.model_copy(update={"orientation_applied": 180})
+    for forged in (
+        # A page that was read, declared incomplete to get rid of its comparison.
+        replaced(without, done, text_source=unfinished),
+        result.model_copy(update={"observations": (*result.observations, read)}),
+        result.model_copy(update={"observations": (*result.observations, source)}),
+        replaced(result, source, text_source=turned),
+        replaced(result, source, review=()),
+        replaced(result, orientation, review=("another reason",)),
+        replaced(result, orientation, orientation_degrees=180, orientation_confidence=20.0),
+        replaced(result, orientation, engine=Engine(name="x", version="1")),
+        result.model_copy(
+            update={
+                "observations": tuple(
+                    each.model_copy(update={"engine": Engine(name="x", version="1")})
+                    for each in result.observations
+                )
+            }
+        ),
+        result.model_copy(update={"observations": (source,)}),
+    ):
+        with pytest.raises(CaptureError, match="Orientation evidence"):
+            propose([path], [forged], policy)
 
 
 def test_a_forged_cache_entry_is_recomputed(tmp_path, monkeypatch):

@@ -59,17 +59,29 @@ cannot read those runs. See the [consumer migration note](consumer-contract.md#d
 
 ### Changes in 0.2.0a4
 
-`0.2.0a4` keeps every name, schema, and error code of `0.2.0a3`. A host needs no adapter change,
-but its lockfile must satisfy the new floors. What a host can notice:
+`0.2.0a4` keeps every supported name, schema, and error code of `0.2.0a3`. A host needs no
+adapter change, but its lockfile must satisfy the new floors. What a host can notice:
 
 - **Dependency floors** (#58): pikepdf 10.10, pydantic 2.12, typer 0.19, and zxing-cpp 3.1.1
   ([runtime compatibility](compatibility.md#supported-window)).
-- **Refused input:** a PDF whose page entries have the wrong type is `INPUT_REJECTED` instead of
-  `WORKER_CRASH` ([PDF support](pdf-support.md)); the promoter quarantines it and continues.
-- **Resume** (#56): `apply --resume` refuses every run that `status` reports as `blocked`, with
-  `RUN_BLOCKED` and before it changes the run directory.
-- **CPU limit** (#57): under strict isolation a worker stopped by the CPU limit is
-  `RESOURCE_LIMIT` instead of `WORKER_CRASH`, as in `limits-only`.
+- **Refused input:** a PDF whose page entries have the wrong type is `INPUT_REJECTED`
+  ([PDF support](pdf-support.md)); the promoter quarantines it and continues. Most of these files
+  were a `WORKER_CRASH` before, but `0.2.0a3` accepted a few of the values, for example a
+  `/UserUnit` of `true`.
+- **Accepted input:** some odd catalog entries, for example a `/Names` entry that is a stream, no
+  longer end the inspection in `WORKER_CRASH`.
+- **Resume** (#56): `apply --resume` refuses every run that `status` reports as `blocked` and does
+  not change its directory. The code is `RUN_BLOCKED` unless an earlier check refuses the request
+  first, for example `RESUME_MISMATCH` for a run with another identity.
+- **Runs that `0.2.0a3` started and did not finish:** as after every version change, `0.2.0a4`
+  refuses to resume them with `RESUME_MISMATCH`, also when `status` reports `resumable`. Finish
+  them with the old wheel, or start a new run in a new directory.
+- **Resource limits** (#57): under strict isolation a worker that `SIGXCPU` (CPU time) or `SIGXFSZ`
+  (file size) stops is `RESOURCE_LIMIT` instead of `WORKER_CRASH`, as in `limits-only`. A worker
+  that ends with `SIGKILL` stays a `WORKER_CRASH`.
+- **Page image coordinates** (#53): `image_to_page_points` and `normalized_to_page_points` are now
+  part of the supported surface ([consumer contract](consumer-contract.md#page-image-coordinates)).
+  Every wheel since `0.2.0a1` already contains them.
 - **Sandbox:** the seccomp filter also denies `open_tree_attr`. The container profiles in
   `deploy/container/` do not change.
 

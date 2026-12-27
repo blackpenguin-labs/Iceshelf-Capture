@@ -46,7 +46,7 @@ def destination_resolver(pdf):
     once (by objgen), at most MAX_NAME_PAIRS name pairs are scanned across the whole tree
     (legacy entries count too, and the budget is checked before each key is converted), and
     an oversized or cyclic tree makes every named lookup raise _TraversalLimit so callers
-    treat the link conservatively.
+    treat the link conservatively. So does a name longer than MAX_KEY_BYTES.
     """
     root = pdf.Root
     names, strings, limited = {}, {}, False
@@ -107,7 +107,10 @@ def destination_resolver(pdf):
         if isinstance(value, pikepdf.Name):
             found = names.get(str(value))
         else:
-            found = strings.get(key_bytes(value))
+            raw = key_bytes(value)
+            if raw is None:
+                raise _TraversalLimit  # keys of this length are never indexed
+            found = strings.get(raw)
         return _explicit(found)
 
     return resolve
@@ -154,20 +157,24 @@ def view_of(array):
 
 
 def _item_destination(item, resolve):
-    """The resolved explicit destination array of one outline item, or None."""
+    """(the resolved explicit destination array of one outline item or None, unresolved).
+
+    unresolved means that the item names a destination which the bounded name lookup could
+    not decide: its target is unknown, not absent.
+    """
     value = item.get("/Dest")
     if not isinstance(value, pikepdf.Array | pikepdf.Name | pikepdf.String):
         # Only a direct GoTo action counts; /Next action chains are never followed.
         action = item.get("/A")
         if not isinstance(action, pikepdf.Dictionary) or action.get("/S") != pikepdf.Name.GoTo:
-            return None
+            return None, False
         value = action.get("/D")
         if not isinstance(value, pikepdf.Array | pikepdf.Name | pikepdf.String):
-            return None
+            return None, False
     try:
-        return resolve(value)
+        return resolve(value), False
     except _TraversalLimit:
-        return None
+        return None, True
 
 
 def _item_action(item) -> bool:
@@ -216,7 +223,7 @@ def outline_items(pdf, resolve):
         if len(title) > MAX_TITLE_CHARS:
             return None
         target, view = None, ()
-        found = _item_destination(item, resolve)
+        found, unresolved = _item_destination(item, resolve)
         if (
             isinstance(found, pikepdf.Array)
             and len(found)
@@ -233,6 +240,7 @@ def outline_items(pdf, resolve):
                 open=_is_open(item),
                 view=view,
                 action=_item_action(item),
+                unresolved=unresolved,
             )
         )
         if "/Next" in item:

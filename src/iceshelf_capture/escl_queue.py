@@ -91,23 +91,34 @@ class Queue:
 
     # -- result and marker files ------------------------------------------------------------
 
-    def publish(self, result: QueueResult) -> None:
-        """Exclusive publication; an existing result is never replaced."""
+    def publish(self, result: QueueResult) -> bool:
+        """Exclusive publication; an existing result is never replaced.
+
+        True when a regular result file holds the name afterwards. Only then may the caller
+        archive the request or clear its running marker: with a non-file entry at the name the
+        requester has no answer yet.
+        """
+        name = f"{result.request_id}.json"
         try:
             # Group-readable (0640): the requester reads results through a shared group.
             write_new_json(
-                self.results / f"{result.request_id}.json",
+                self.results / name,
                 result.model_dump(mode="json"),
                 mode=0o640,
             )
         except FileExistsError:
-            return
-        descriptor = os.open(self.results, DIR_FLAGS)
-        try:
-            fsync_directory(descriptor)
-        finally:
-            os.close(descriptor)
+            if _exists(self.results, name):
+                return True
+            self.warn_blocked(name)
+            return False
+        _fsync_dir(self.results)
         self.on_result(result)
+        return True
+
+    def warn_blocked(self, name: str) -> None:
+        if name not in self.warned:
+            self.warned.add(name)
+            sys.stderr.write("Warning: a non-file entry blocks a result name.\n")
 
     def mark_running(self, request: ScanRequest) -> None:
         """Durable before the scan starts: a lost marker would let a restart scan again."""
@@ -145,7 +156,7 @@ class Queue:
                     device = json.loads(read_bounded(self.markers / name)).get("device")
                 except (CaptureError, ValueError, AttributeError):
                     device = None
-                self.publish(
+                published = self.publish(
                     make_result(
                         stem,
                         device if isinstance(device, str) else None,
@@ -158,6 +169,8 @@ class Queue:
                         ),
                     )
                 )
+                if not published:
+                    continue  # the marker keeps blocking the request until it has an answer
             self.clear_marker(stem)
 
     # -- request files ------------------------------------------------------------------------
@@ -223,9 +236,7 @@ class Queue:
             if entry == "blocked":
                 # Something that is not a result file holds the name: no result can be
                 # published, so the request waits (never runs) until an operator clears it.
-                if name not in self.warned:
-                    self.warned.add(name)
-                    sys.stderr.write("Warning: a non-file entry blocks a result name.\n")
+                self.warn_blocked(name)
                 continue
             loaded = self.load(request_fd, name)
             if isinstance(loaded, ScanRequest):
@@ -240,12 +251,12 @@ class Queue:
             self.execute(request_fd, request, name)
 
     def reject(self, request_fd, name, request_id, device, message) -> None:
-        self.publish(
+        if self.publish(
             make_result(
                 request_id, device, "request_invalid", code="request_invalid", message=message
             )
-        )
-        self.archive(request_fd, name)
+        ):
+            self.archive(request_fd, name)
 
     def execute(self, request_fd: int, request: ScanRequest, name: str) -> None:
         device: Device | None = self.config.devices.get(request.device)
@@ -273,7 +284,7 @@ class Queue:
             # the next pass instead of consuming it with a failure.
             self.clear_marker(request.request_id)
             return None
-        self.publish(
+        if self.publish(
             make_result(
                 request.request_id,
                 request.device,
@@ -281,9 +292,11 @@ class Queue:
                 exit_code=report_exit_code(report),
                 report=report,
             )
-        )
-        self.archive(request_fd, name)
-        self.clear_marker(request.request_id)
+        ):
+            self.archive(request_fd, name)
+            self.clear_marker(request.request_id)
+        # Otherwise the marker stays: once the name is free, recovery answers `interrupted`
+        # and the scan is never repeated.
 
 
 def run_queue(

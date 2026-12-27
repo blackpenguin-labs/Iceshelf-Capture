@@ -17,7 +17,7 @@ from iceshelf_capture.native_form import (
 )
 from iceshelf_capture.native_form_actions import strip_form_actions
 from iceshelf_capture.native_link_rewrite import rewrite_named_destinations
-from iceshelf_capture.native_pdf_details import destinations
+from iceshelf_capture.native_pdf_details import destinations, page_details
 
 
 def _adopt(derivative, value):
@@ -120,7 +120,8 @@ def write_form(derivative, pdfs, mapping, output_file, resolvers, deskewed=froze
     used = list(dict.fromkeys(i for i, _ in mapping))
     structures = {i: form_structure(pdfs[i], resolvers[i]) for i in used}
     inputs = [structures[i][0] if structures.get(i) else None for i in range(len(pdfs))]
-    planned = plan_form(inputs, mapping, deskewed)
+    links = [page_details(pdf, resolvers[i])[0] if i in used else () for i, pdf in enumerate(pdfs)]
+    planned = plan_form(inputs, mapping, deskewed, links)
     for page in planned.stripped_pages:
         strip_form_actions(derivative.pages[page - 1].obj)
     pages = {i: {n for j, n in mapping if j == i} for i in used}

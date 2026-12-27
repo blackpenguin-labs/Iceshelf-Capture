@@ -141,10 +141,13 @@ both wrote within the same second. Identity therefore comes from the receipt of 
 from applying the same plan again.
 
 Cancellation and progress are host concerns. Apply has no callback and no cancel call; a host
-that needs to stop a job ends the process. That is safe: `COMPLETE` is the only success
-boundary, and a run without it is never a result. [Recovery](recovery.md) lists every durable
-step of a job with its owner, what a crash there leaves, and the procedures for a crash, an I/O
-failure, a restore, and an upgrade.
+that needs to stop a job ends the process. That is safe: `COMPLETE` is the only success boundary,
+and a run without it is never a result. `iceshelf-capture` removes its private staging directory
+when it receives `SIGTERM` (exit code 143). A host that calls the library in its own process
+handles `SIGTERM` itself, for example by raising `SystemExit`: with Python's default action the
+copy of the input stays in the temporary directory. `SIGKILL` always leaves it.
+[Recovery](recovery.md) lists every durable step of a job with its owner, what a crash there
+leaves, and the procedures for a crash, an I/O failure, a restore, and an upgrade.
 
 ## Errors
 

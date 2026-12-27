@@ -38,6 +38,7 @@ def compose_pages(derivative, pdfs, mappings, output_file, deskewed=frozenset())
         targets.setdefault((input_index, number), page.obj)
     removed = {}
     untagged = set()
+    seen = set()
     for output_number, (input_index, number, _) in enumerate(mappings, 1):
         source = pdfs[input_index].pages[number - 1]
         page = derivative.pages[output_number - 1]
@@ -69,6 +70,9 @@ def compose_pages(derivative, pdfs, mappings, output_file, deskewed=frozenset())
                 for dest, n in zip(copied, source_targets, strict=True):
                     dest[0] = targets[input_index, n]
             kept.append(annotation)
+        if (input_index, number) in seen:
+            kept = _own_annotations(derivative, page.obj, kept)
+        seen.add((input_index, number))
         if "/Annots" in page.obj:
             page.obj["/Annots"] = pikepdf.Array(kept)
     lost = _compose_outline(derivative, pdfs, resolvers, mappings)
@@ -98,6 +102,32 @@ def compose_pages(derivative, pdfs, mappings, output_file, deskewed=frozenset())
             for i, pages in sorted(removed.items())
         )
     )
+
+
+def _own_annotations(derivative, page, annotations):
+    """Copies for a repeated page, so that no annotation belongs to two occurrences.
+
+    qpdf copies a repeated page shallowly: its /Annots lists the objects of the first
+    occurrence. Each copy names its own page in /P, and a note, its popup, and its replies
+    refer to the copies of each other. Widgets stay as they are; a page with form fields is
+    never repeated.
+    """
+    copies, owned = {}, []
+    for annotation in annotations:
+        if annotation.get("/Subtype") == pikepdf.Name.Widget:
+            owned.append(annotation)
+            continue
+        copy = derivative.make_indirect(pikepdf.Dictionary(annotation))
+        copy["/P"] = page
+        if annotation.objgen != (0, 0):
+            copies[annotation.objgen] = copy
+        owned.append(copy)
+    for copy in copies.values():
+        for key in ("/Popup", "/Parent", "/IRT"):
+            target = copies.get(getattr(copy.get(key), "objgen", None))
+            if target is not None:
+                copy[key] = target
+    return owned
 
 
 def _compose_outline(derivative, pdfs, resolvers, mappings):

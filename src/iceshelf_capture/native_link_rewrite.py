@@ -29,9 +29,9 @@ def _explicit(resolve, value):
 def rewrite_named_destinations(annotation, resolve):
     """Rewrite every Name/String destination of a copied Link annotation in place.
 
-    Explicit arrays are left untouched: pikepdf reuses an already imported
-    annotation object for a later copy of the same source page, so a shared
-    annotation is rewritten only on its first visit.
+    Explicit arrays are left untouched: pikepdf reuses an already imported annotation object
+    for a later copy of the same source page (composition gives the copy objects of its own
+    afterwards), so it is rewritten only on its first visit.
     """
     direct = annotation.get("/Dest")
     if isinstance(direct, pikepdf.Name | pikepdf.String):

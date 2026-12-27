@@ -77,6 +77,11 @@ def is_blank(
         and record.largest_extent_px <= policy.max_extent_px
         and not any(
             item.kind == "code"
+            # Recognition that did not finish, or that reported a doubt, read nothing reliably.
+            or (
+                item.text_source is not None
+                and (item.text_source.status == "incomplete" or bool(item.review))
+            )
             or (item.value is not None and any(char.isalnum() for char in item.value))
             for item in observations
         )

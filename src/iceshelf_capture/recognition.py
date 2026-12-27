@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from iceshelf_capture import limits
-from iceshelf_capture.artifact_store import ArtifactStore
+from iceshelf_capture.artifact_store import ArtifactStore, DamagedArtifact
 from iceshelf_capture.errors import CaptureError, IsolationError
 from iceshelf_capture.geometry import raster_side
 from iceshelf_capture.journal import writer_lock
@@ -282,7 +282,12 @@ def recognize_pdf(
                 )
                 page_results[page] = result
                 if cache is not None and reusable(result):
-                    blob = cache.put(result.model_dump_json().encode())
+                    try:
+                        blob = cache.put(result.model_dump_json().encode())
+                    except DamagedArtifact:
+                        # The store never overwrites a damaged blob, so this page stays
+                        # uncached; inspect() keeps reporting the blob.
+                        continue
                     cache.append(keys[page], blob)
     observations = [
         o for page in inventory.pages for o in page_results[page.page_number].observations

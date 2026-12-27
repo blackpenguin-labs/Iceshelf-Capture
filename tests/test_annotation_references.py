@@ -117,12 +117,14 @@ def test_split_reply_into_another_output_is_rejected(tmp_path, version):
         create_batch_plan([source], layout([["1:1"], ["1:2"]], version))
 
 
-def test_repeated_text_annotation_is_shared_and_accepted(tmp_path):
+def test_repeated_text_annotation_is_accepted_and_owned_by_each_occurrence(tmp_path):
     source = fixture(tmp_path / "source.pdf", target_page=1)
     plan = create_batch_plan([source], layout([["1:1", "1:1+copy", "1:2"]]))
     apply_batch_plan(plan, [source], tmp_path / "out")
     with pikepdf.open(tmp_path / "out" / "result-1.pdf") as pdf:
-        assert pdf.pages[0].Annots[0].objgen == pdf.pages[1].Annots[0].objgen
+        first, second = pdf.pages[0], pdf.pages[1]
+        assert first.Annots[0].objgen != second.Annots[0].objgen
+        assert second.Annots[0].P.objgen == second.obj.objgen
     assert (tmp_path / "out" / "COMPLETE").exists()
 
 

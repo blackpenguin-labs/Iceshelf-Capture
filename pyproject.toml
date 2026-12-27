@@ -11,6 +11,7 @@ license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.12"
 dependencies = [
+  "packaging>=24",
   "pikepdf>=10.10,<11",
   "pillow>=13,<14",
   "pydantic>=2.12,<3",

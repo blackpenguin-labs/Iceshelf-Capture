@@ -194,7 +194,7 @@ def test_limited_name_tree_makes_named_items_title_only():
     direct = add_item(pdf, "d", dest=pikepdf.Array([pdf.pages[1].obj, pikepdf.Name("/Fit")]))
     install_outline(pdf, [(named, []), (direct, [])])
     assert outline_entries(pdf) == (
-        E(depth=0, title="n"),
+        E(depth=0, title="n", unresolved=True),
         E(depth=0, title="d", target=2, view=FIT),
     )
 

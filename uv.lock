@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 
 [[package]]
@@ -74,6 +74,7 @@ name = "iceshelf-capture"
 version = "0.2.0a3"
 source = { editable = "." }
 dependencies = [
+    { name = "packaging" },
     { name = "pikepdf" },
     { name = "pillow" },
     { name = "pydantic" },
@@ -98,6 +99,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "aiosmtpd", marker = "extra == 'mail'", specifier = ">=1.4.6,<2" },
+    { name = "packaging", specifier = ">=24" },
     { name = "pikepdf", specifier = ">=10.10,<11" },
     { name = "pillow", specifier = ">=13,<14" },
     { name = "pydantic", specifier = ">=2.12,<3" },

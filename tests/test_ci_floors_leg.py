@@ -14,6 +14,7 @@ floors = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(floors)
 
 DECLARED = {
+    "packaging": "24",
     "pikepdf": "10.10",
     "pillow": "13",
     "pydantic": "2.12",

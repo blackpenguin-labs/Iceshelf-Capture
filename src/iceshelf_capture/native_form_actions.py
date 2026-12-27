@@ -45,20 +45,33 @@ def _annotations(page):
     ]
 
 
-def has_form_actions(page) -> bool:
-    """Widgets are skipped: their own actions are part of the widget evidence.
-
-    A chain beyond the traversal bounds counts as form-referencing: it is then pruned
+def _acts(owner) -> bool:
+    """A chain beyond the traversal bounds counts as form-referencing: it is then pruned
     whenever the output has a form, and kept untouched otherwise.
     """
     try:
-        return any(
-            references_form(action)
-            for owner in (page, *_annotations(page))
-            for action in _triggers(owner)
-        )
+        return any(references_form(action) for action in _triggers(owner))
     except _TraversalLimit:
         return True
+
+
+def _is_link(annotation) -> bool:
+    return annotation.get("/Subtype") == pikepdf.Name.Link
+
+
+def has_form_actions(page) -> bool:
+    """The page or an annotation other than a widget or link has a form action.
+
+    Widgets are skipped: their own actions are part of the widget evidence. Links have
+    evidence of their own (form_action_links), because composition may remove them.
+    """
+    return any(_acts(owner) for owner in (page, *_annotations(page)) if not _is_link(owner))
+
+
+def form_action_links(page) -> tuple[int, ...]:
+    """Positions among the page's links (the order of page_links) that have a form action."""
+    links = [a for a in _annotations(page) if _is_link(a)]
+    return tuple(position for position, link in enumerate(links) if _acts(link))
 
 
 def _prune(action, seen, depth=0):

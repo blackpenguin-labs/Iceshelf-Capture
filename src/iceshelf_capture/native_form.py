@@ -11,6 +11,7 @@ from iceshelf_capture.models_form import (
     FormField,
     FormResource,
     FormWidget,
+    LinkAction,
 )
 from iceshelf_capture.native_features import (
     MAX_FIELD_DEPTH,
@@ -20,7 +21,7 @@ from iceshelf_capture.native_features import (
     _dict,
     _TraversalLimit,
 )
-from iceshelf_capture.native_form_actions import has_form_actions
+from iceshelf_capture.native_form_actions import form_action_links, has_form_actions
 from iceshelf_capture.publication import canonical_json, sha256
 
 # Leave ample room in the 8 MiB response for inventory, outlines, and layers.
@@ -416,8 +417,14 @@ class _Extractor:
                 result.append(FormResource(category=category, name="", digest=self.hasher(group)))
         return tuple(result)
 
-    def page_actions(self):
-        return tuple(n for n, page in enumerate(self.pdf.pages, 1) if has_form_actions(page.obj))
+    def outside_actions(self):
+        """The form actions outside of fields and widgets, as FormEvidence entries."""
+        pages, links = [], []
+        for number, page in enumerate(self.pdf.pages, 1):
+            if has_form_actions(page.obj):
+                pages.append(number)
+            links.extend(LinkAction(page=number, position=k) for k in form_action_links(page.obj))
+        return {"page_actions": tuple(pages), "link_actions": tuple(links)}
 
     def run(self):
         roots = self.form.get("/Fields")
@@ -426,7 +433,7 @@ class _Extractor:
         if not roots:
             if self.placements:
                 raise InvalidForm  # widgets whose field root is not in /Fields
-            return FormEvidence(page_actions=self.page_actions()), ()
+            return FormEvidence(**self.outside_actions()), ()
         self.children(list(roots), {}, (), -1, False, (), ())
         if set(self.placements) != self.widgets:
             raise InvalidForm  # widgets whose field root is not in /Fields
@@ -438,7 +445,7 @@ class _Extractor:
             need_appearances=need,
             resources=self.resources(),
             calculation_order="/CO" in self.form,
-            page_actions=self.page_actions(),
+            **self.outside_actions(),
         )
         return evidence, tuple(self.terminals)
 

@@ -48,6 +48,10 @@ def _read(path: Path, limit: int, *, too_large: ErrorCode = "REJECTED") -> bytes
     return data
 
 
+class DamagedArtifact(CaptureError):
+    """A stored blob whose bytes no longer match the digest it is named after."""
+
+
 class ArtifactStore:
     def __init__(self, output_dir: Path):
         self.path = output_dir / ".spcap" / "artifacts"
@@ -113,7 +117,7 @@ class ArtifactStore:
         except OSError:
             raise CaptureError("Artifact cannot be read safely.") from None
         if hashlib.sha256(data).hexdigest() != sha256:
-            raise CaptureError("Artifact hash mismatch.")
+            raise DamagedArtifact("Artifact hash mismatch.")
         return data
 
     def entries(self) -> tuple[ArtifactEntry, ...]:

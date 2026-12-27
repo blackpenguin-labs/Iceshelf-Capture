@@ -1,0 +1,110 @@
+"""Each occurrence of a repeated page owns its annotations (#65).
+
+A `+copy` occurrence used to share the annotation objects of the first occurrence. Editing,
+hiding, or removing an annotation on one page changed the other, and `/P` of the copy's
+annotations led to the wrong page.
+"""
+
+import pikepdf
+from pikepdf import Array, Dictionary, Name, String
+
+from tests.support_matrix_helpers import identity_pdf, prepare
+
+
+def _annotated(pdf):
+    page = pdf.pages[0]
+    note = pdf.make_indirect(
+        Dictionary(
+            Type=Name.Annot, Subtype=Name.Text, Rect=Array([50, 50, 60, 60]),
+            Contents=String("note"), P=page.obj,
+        )
+    )  # fmt: skip
+    link = pdf.make_indirect(
+        Dictionary(
+            Type=Name.Annot, Subtype=Name.Link, Rect=Array([0, 0, 10, 10]), P=page.obj,
+            Dest=Array([pdf.pages[1].obj, Name.Fit]),
+        )
+    )  # fmt: skip
+    page.obj.Annots = Array([note, link])
+
+
+def _output(tmp_path):
+    source = identity_pdf(tmp_path / "in.pdf", change=_annotated)
+    run = tmp_path / "out"
+    prepared = prepare("copy", [source])
+    prepared.apply(run)  # pages 1, 2, 3 and then a copy of page 1
+    return pikepdf.open(run / prepared.files[0])
+
+
+def test_control_the_copy_carries_the_same_annotation_content(tmp_path):
+    with _output(tmp_path) as pdf:
+
+        def facts(page):
+            return [
+                (str(a.Subtype), [float(v) for v in a.Rect], str(a.get("/Contents", "")))
+                for a in page.obj.get("/Annots", [])
+            ]
+
+        assert len(pdf.pages) == 4
+        assert facts(pdf.pages[3]) == facts(pdf.pages[0]) != []
+
+
+def test_each_occurrence_has_its_own_annotation_objects_pointing_at_its_page(tmp_path):
+    with _output(tmp_path) as pdf:
+        pages = {page.obj.objgen: number for number, page in enumerate(pdf.pages, 1)}
+        original, copy = pdf.pages[0].obj.Annots, pdf.pages[3].obj.Annots
+        shared = {a.objgen for a in original} & {a.objgen for a in copy}
+        assert not shared, f"annotation objects shared by page 1 and its copy: {sorted(shared)}"
+        for number, annots in ((1, original), (4, copy)):
+            pointing = [pages.get(a.P.objgen) for a in annots]
+            assert pointing == [number] * len(annots), f"page {number}: /P refers to {pointing}"
+
+
+def test_a_copied_note_and_its_popup_refer_to_each_other(tmp_path):
+    def note_with_popup(pdf):
+        page = pdf.pages[0]
+        note = pdf.make_indirect(
+            Dictionary(
+                Type=Name.Annot, Subtype=Name.Text, Rect=Array([50, 50, 60, 60]),
+                Contents=String("note"), P=page.obj,
+            )
+        )  # fmt: skip
+        popup = pdf.make_indirect(
+            Dictionary(
+                Type=Name.Annot, Subtype=Name.Popup, Rect=Array([60, 60, 90, 90]),
+                Parent=note, P=page.obj,
+            )
+        )  # fmt: skip
+        note.Popup = popup
+        page.obj.Annots = Array([note, popup])
+
+    source = identity_pdf(tmp_path / "in.pdf", change=note_with_popup)
+    prepared = prepare("copy", [source])
+    prepared.apply(tmp_path / "out")
+    with pikepdf.open(tmp_path / "out" / prepared.files[0]) as pdf:
+        original, copy = pdf.pages[0].obj.Annots, pdf.pages[3].obj.Annots
+        assert not {a.objgen for a in original} & {a.objgen for a in copy}
+        for note, popup in (original, copy):
+            assert note.Popup.objgen == popup.objgen
+            assert popup.Parent.objgen == note.objgen
+
+
+def test_a_copied_reply_refers_to_the_copied_note(tmp_path):
+    def note_with_reply(pdf):
+        page = pdf.pages[0]
+        note = pdf.make_indirect(
+            Dictionary(Type=Name.Annot, Subtype=Name.Text, Rect=Array([50, 50, 60, 60]))
+        )
+        reply = Dictionary(
+            Type=Name.Annot, Subtype=Name.Text, Rect=Array([60, 50, 70, 60]), IRT=note
+        )
+        page.obj.Annots = Array([note, pdf.make_indirect(reply)])
+
+    source = identity_pdf(tmp_path / "in.pdf", change=note_with_reply)
+    prepared = prepare("copy", [source])
+    prepared.apply(tmp_path / "out")
+    with pikepdf.open(tmp_path / "out" / prepared.files[0]) as pdf:
+        for page in (pdf.pages[0], pdf.pages[3]):
+            note, reply = page.obj.Annots
+            assert reply.IRT.objgen == note.objgen
+        assert pdf.pages[3].obj.Annots[0].P.objgen == pdf.pages[3].obj.objgen

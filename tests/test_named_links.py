@@ -241,7 +241,7 @@ def test_merge_targets_each_inputs_own_named_destination(tmp_path):
     assert dead_pages == ()
 
 
-def test_copied_page_rewrites_a_shared_annotation_once(tmp_path):
+def test_copied_page_rewrites_its_own_annotation(tmp_path):
     with pikepdf.Pdf.new() as pdf:
         for _ in range(2):
             pdf.add_blank_page()
@@ -251,8 +251,7 @@ def test_copied_page_rewrites_a_shared_annotation_once(tmp_path):
     assert removed == ()
     with pikepdf.open(path) as out:
         assert_only_explicit(out)
-        # pikepdf reuses the already imported annotation for the second copy.
-        assert out.pages[0].obj.Annots[0].objgen == out.pages[1].obj.Annots[0].objgen
+        assert out.pages[0].obj.Annots[0].objgen != out.pages[1].obj.Annots[0].objgen
         for page in out.pages[:2]:
             dest = page.obj.Annots[0].Dest
             assert dest[0].objgen == out.pages[2].obj.objgen

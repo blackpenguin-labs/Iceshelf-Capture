@@ -91,7 +91,9 @@ def removals_for_output(inputs, mapping, output_file, *, rewrite_only, deskewed=
     if not rewrite_only:
         plan_annotations(inputs, mapping, output_file)
         plan_optional_content([r.optional_content for r in inputs], mapping)
-        forms = plan_form([r.form for r in inputs], mapping, deskewed)
+        forms = plan_form(
+            [r.form for r in inputs], mapping, deskewed, [r.page_links for r in inputs]
+        )
     _, dead = expected_links(inputs, mapping, rewrite_only=rewrite_only)
     lost = plan_outline([r.outline for r in inputs], mapping).lost if not rewrite_only else ()
     removed = []
@@ -201,7 +203,9 @@ def verify_output(checked, inputs, mapping, *, rewrite_only, deskewed=frozenset(
     else:
         entries = plan_outline([r.outline for r in inputs], mapping).entries
         layers = plan_optional_content([r.optional_content for r in inputs], mapping).evidence
-        form = plan_form([r.form for r in inputs], mapping, deskewed).evidence
+        form = plan_form(
+            [r.form for r in inputs], mapping, deskewed, [r.page_links for r in inputs]
+        ).evidence
         if checked.form_strays is not False or checked.annotation_strays is not False:
             raise output_invalid("stray_objects")
         absent = (

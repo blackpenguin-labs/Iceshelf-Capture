@@ -47,6 +47,7 @@ class ProtocolError(CaptureError):
     """Transport, pin, or protocol evidence could not be established."""
 
 
+JOB_MAY_REMAIN = "The scan job may remain on the device."
 # The stop signals of escl-pull and escl-queue (cli_escl.py).
 STOP_SIGNALS = frozenset({signal.SIGINT, signal.SIGTERM})
 
@@ -281,7 +282,17 @@ class Client:
         return target.path.rstrip("/")
 
     @contextmanager
-    def request(self, method: str, path: str, body: bytes | None = None, *, document=False):
+    def request(
+        self,
+        method: str,
+        path: str,
+        body: bytes | None = None,
+        *,
+        document=False,
+        sent: threading.Event | None = None,
+    ):
+        """``sent`` is set while the device may have acted on a request without a known answer."""
+        sent = threading.Event() if sent is None else sent
         timeout = self.document_timeout if document else self.timeout
         for attempt in range(self.max_attempts):
             connection = http.client.HTTPSConnection(
@@ -310,6 +321,7 @@ class Client:
                 if not hmac.compare_digest(hashlib.sha256(certificate).hexdigest(), self.pin):
                     raise ProtocolError("Device certificate pin mismatch.")
                 # connect() and pin verification precede *all* HTTP bytes.
+                sent.set()
                 connection.request(
                     method,
                     path,
@@ -318,6 +330,7 @@ class Client:
                 )
                 response = connection.getresponse()
                 if response.status == 503:
+                    sent.clear()
                     if attempt + 1 == self.max_attempts:
                         raise ProtocolError("503 retry attempts exhausted.")
                     raw = response.getheader("Retry-After", "0.1")
@@ -367,13 +380,25 @@ class Client:
             return parse_status(data)
 
     def create(self, settings: bytes) -> str:
-        with self.request("POST", "/eSCL/ScanJobs", settings) as response:
-            if response.status != 201:
-                raise ProtocolError(f"ScanJobs returned HTTP {response.status}.")
-            location = response.getheader("Location")
-            if not location:
-                raise ProtocolError("ScanJobs omitted Location.")
-            return self.job_path(location)
+        """The validated job path; without one no DELETE can be sent safely.
+
+        A failure after the device may have accepted the job says so, because nothing here
+        removes that job.
+        """
+        sent = threading.Event()
+        try:
+            with self.request("POST", "/eSCL/ScanJobs", settings, sent=sent) as response:
+                if response.status != 201:
+                    sent.clear()  # the device answered that it created no job
+                    raise ProtocolError(f"ScanJobs returned HTTP {response.status}.")
+                location = response.getheader("Location")
+                if not location:
+                    raise ProtocolError("ScanJobs omitted Location.")
+                return self.job_path(location)
+        except ProtocolError as error:
+            if sent.is_set():
+                raise ProtocolError(f"{error} {JOB_MAY_REMAIN}") from None
+            raise
 
     def delete(self, job: str) -> None:
         with self.request("DELETE", job) as response:

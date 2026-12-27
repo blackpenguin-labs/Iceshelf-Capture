@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import socket
+import time
 from pathlib import Path
 
 import pytest
 
 from iceshelf_capture import limits
+from iceshelf_capture.escl_protocol import JOB_MAY_REMAIN
 from iceshelf_capture.escl_pull import escl_pull, escl_pull_report, report_exit_code
+from tests import escl_sim
 from tests.escl_queue_helpers import Layout, submit, write_config
 from tests.escl_sim import EsclSimulator, Scenario, StatusResponse, TimelineStep, e1_one_sheet
 from tests.escl_sim_scenarios import (
@@ -293,7 +296,8 @@ def test_bad_create_location_header_fails_without_following(
         report = pull(sim, roots)
         assert report.outcome == "failed"
         assert report.reason == "transport_error"
-        assert report.error == expected_error
+        # The device answered 201: it may hold a job, and no safe URL exists to delete it (#67).
+        assert report.error == f"{expected_error} {JOB_MAY_REMAIN}"
         assert report.receipt is None
         assert [r.method for r in sim.requests] == ["GET", "POST"]
     assert not list(roots[0].iterdir())
@@ -313,3 +317,28 @@ def test_mid_job_certificate_swap_fails_pin_check_before_http_bytes(
         assert [r.method for r in sim.requests] == ["GET", "POST"]
     assert not list(roots[0].iterdir())
     assert not list((roots[1] / "downloads").iterdir())
+
+
+def test_a_create_timeout_says_that_the_job_may_remain(
+    roots: tuple[Path, Path], tls_material, monkeypatch
+) -> None:
+    accept = escl_sim.EsclRequestHandler.do_POST
+
+    def late_answer(handler) -> None:
+        time.sleep(1)
+        accept(handler)
+
+    monkeypatch.setattr(escl_sim.EsclRequestHandler, "do_POST", late_answer)
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+        report = pull(sim, roots, timeout=0.4)
+        assert report.outcome == "failed"
+        assert report.reason == "transport_error"
+        assert report.error is not None and report.error.endswith(JOB_MAY_REMAIN)
+        assert "DELETE" not in [r.method for r in sim.requests]
+    assert not list(roots[0].iterdir())
+
+
+def test_a_refused_create_leaves_no_job_to_mention(roots: tuple[Path, Path], tls_material) -> None:
+    with EsclSimulator(create_rejected(409), tls_material) as sim:
+        report = pull(sim, roots)
+        assert report.error == "ScanJobs returned HTTP 409."

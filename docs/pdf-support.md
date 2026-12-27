@@ -52,7 +52,7 @@ refused with a pydantic `ValidationError` that `error_report` classifies as `SCH
 | Page geometry: MediaBox, CropBox, BleedBox, TrimBox, ArtBox, `/Rotate`, UserUnit, inherited attributes | kept | kept | kept | kept; see [Deskew](#deskew) for the fit that can make page content up to 5 % smaller by default | kept |
 | Scanned and hybrid pages: an image that covers at least half of the visible region, alone or with text, also invisible text | kept | kept | kept | kept; text and image turn together. A page with a smaller image is not eligible (`DESKEW_REJECTED`, reason `page_class`) | kept; a hybrid page gets no text layer by default |
 | Annotations on a page: link with a URI, text note, file attachment, unknown subtype | kept | kept | kept | as Compose; the deskewed page itself must have none (`DESKEW_REJECTED`, reason `annotations`) | kept |
-| Annotation references: reply, popup, page reference, article bead | kept | kept when every referenced annotation and page is in the output; otherwise rejected (`UNSUPPORTED_FEATURE`) | as Reorder, per output | as Compose | kept |
+| Annotation references: reply, popup, page reference, article bead | kept | kept when every referenced annotation and page is in the output; otherwise rejected (`UNSUPPORTED_FEATURE`) | as Reorder, per output; a repeated page has its own annotations, and their references stay on that copy | as Compose | kept |
 | Internal link with an explicit destination or a GoTo action | kept | remapped; a link whose target is not in the output is removed (`dead_links`) | as Reorder; a copy targets the first occurrence | as Compose | kept |
 | Link through a named destination | kept | rewritten to an explicit destination, then as an internal link; the name tree is removed (`named_destinations`) | as Reorder | as Compose | kept as the explicit link the run holds |
 | Outlines | kept | rebuilt per output; an entry that loses its target or its action stays as a title and is recorded (`outline_items`); an unreadable outline is removed whole (`outlines`) | as Reorder; a merged outline over the entry bound is dropped whole (`outline_items`) | as Compose | kept |
@@ -170,8 +170,8 @@ input, for the features below and for nothing else. Tagging that sits only on a 
 | `embedded_files` | Document attachments and `/AF` |
 | `javascript`, `open_action` | The JavaScript name tree and a catalog action (`/AA`) or open action whose own type is JavaScript; any open action |
 | `named_destinations` | The name tree or legacy `/Dests` after its links were rewritten |
-| `dead_links` | Links whose target page is not in the output, with the output pages they were on |
-| `outlines`, `outline_items` | `outlines`: an unreadable outline as a whole. `outline_items`: entries that lost their target or whose action was dropped (they stay as titles), and a merged outline over the entry bound as a whole |
+| `dead_links` | Links whose target page is not in the output, with the output pages they were on. A form action on such a link goes with it and is not recorded again as `form_actions` |
+| `outlines`, `outline_items` | `outlines`: an unreadable outline as a whole. `outline_items`: entries that lost their target, whose action was dropped, or whose named destination could not be resolved within the bounds (they stay as titles), and a merged outline over the entry bound as a whole |
 | `optional_content_configs` | Alternate optional content configurations |
 | `form_actions`, `form_fields` | `form_actions`: widget actions other than a GoTo inside the output, the calculation order, and page and annotation actions that address form fields, also when the output keeps no field of that input. `form_fields`: fields without a widget in the output |
 | `page_labels`, `output_intents` | Page labels and a nonempty OutputIntents array (owner decision 2026-10-28) |

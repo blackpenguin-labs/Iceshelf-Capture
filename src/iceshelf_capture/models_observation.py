@@ -60,6 +60,32 @@ class TextSource(Record):
         return self
 
 
+class OrientationReading(Record):
+    """What OCR read on the displayed page after a clockwise turn (#85)."""
+
+    degrees: Literal[0, 90, 180, 270]
+    # Letters and digits in lines wider than tall, and in lines taller than wide.
+    characters: int = Field(ge=0)
+    crosswise_characters: int = Field(ge=0)
+    # Mean OCR confidence of the upright lines, weighted by their letters and digits.
+    confidence: Annotated[float, Field(ge=0, le=1)] | None
+
+    @model_validator(mode="after")
+    def _measured(self) -> "OrientationReading":
+        if (self.confidence is None) != (self.characters == 0):
+            raise ValueError("A reading has a confidence exactly when it has characters.")
+        return self
+
+
+class OrientationComparison(Record):
+    """Evidence that decides, or does not decide, an uncertain OSD result (#85)."""
+
+    rule: Literal["ocr-comparison/1"] = "ocr-comparison/1"
+    readings: tuple[OrientationReading, ...] = Field(min_length=1, max_length=3)
+    # The decided clockwise correction; None when no direction wins clearly.
+    orientation_degrees: Literal[0, 90, 180, 270] | None = None
+
+
 class Observation(Record):
     schema_version: Literal["observation/1"] = "observation/1"
     kind: Literal[
@@ -78,6 +104,11 @@ class Observation(Record):
     orientation_degrees: Literal[0, 90, 180, 270] | None = None
     # Raw OSD margin, not a probability and not the OCR confidence field.
     orientation_confidence: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    # Only when the profile asks for it and the OSD result is uncertain; the OSD fields above
+    # keep their raw values. Omitted when absent, so older artifacts keep their bytes.
+    orientation_comparison: OrientationComparison | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     confidence: Annotated[float, Field(ge=0, le=1)] | None = None
     review: tuple[Annotated[str, StringConstraints(max_length=256)], ...] = ()
     text_source: TextSource | None = None
@@ -87,12 +118,18 @@ class Observation(Record):
         if (self.kind == "text_source") != (self.text_source is not None):
             raise ValueError("Only text_source observations require text_source fields.")
         if self.kind != "orientation" and (
-            self.orientation_degrees is not None or self.orientation_confidence is not None
+            self.orientation_degrees is not None
+            or self.orientation_confidence is not None
+            or self.orientation_comparison is not None
         ):
             raise ValueError("Only orientation observations may have OSD fields.")
         if (
             self.kind == "orientation"
             and (self.orientation_degrees is None or self.orientation_confidence is None)
+            and (
+                self.orientation_comparison is None
+                or self.orientation_comparison.orientation_degrees is None
+            )
             and not self.review
         ):
             raise ValueError("Unknown orientation requires review.")

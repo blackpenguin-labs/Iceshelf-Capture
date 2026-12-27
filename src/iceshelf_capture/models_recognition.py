@@ -90,11 +90,31 @@ class OCRRules(Record):
         return self
 
 
+class OrientationComparisonRules(Record):
+    """Limits of the OCR comparison for a page whose OSD result is uncertain (#85)."""
+
+    # Letters and digits the winning direction needs.
+    min_characters: int = Field(default=20, ge=1, le=65536)
+    # Mean OCR confidence of the winning direction and its distance to the opposite one.
+    min_confidence: float = Field(default=0.6, ge=0, le=1)
+    min_difference: float = Field(default=0.3, gt=0, le=1)
+
+
 class GeometryRules(Record):
     orientation: bool = True
     skew: bool = True
     min_orientation_confidence: float = Field(default=10.0, ge=0, allow_inf_nan=False)
     max_skew_degrees: float = Field(default=5.0, gt=0, le=45, allow_inf_nan=False)
+    # Off by default and omitted when absent, so profiles without it keep their digest.
+    ocr_comparison: OrientationComparisonRules | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="after")
+    def _comparison_needs_orientation(self) -> "GeometryRules":
+        if self.ocr_comparison is not None and not self.orientation:
+            raise ValueError("The OCR comparison requires orientation detection.")
+        return self
 
 
 class RecognitionProfile(Record):
@@ -120,6 +140,8 @@ class RecognitionProfile(Record):
             raise ValueError("A recognition profile needs codes, zones, OCR, or geometry.")
         if self.zones and any(zone.source == "ocr" for zone in self.zones.zones) and not self.ocr:
             raise ValueError("OCR zones require OCR rules.")
+        if self.geometry and self.geometry.ocr_comparison and not self.ocr:
+            raise ValueError("The OCR comparison requires OCR rules.")
         return self
 
 

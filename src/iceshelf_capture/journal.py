@@ -8,9 +8,9 @@ import errno
 import fcntl
 import os
 import stat
-import time
+import struct
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Literal
@@ -187,6 +187,16 @@ def read_journal(output_dir: Path) -> JournalState:
     return state
 
 
+# Open file description locks of Linux. Python builds against an old C library, such as those of
+# uv, have no names for them.
+_F_OFD_GETLK, _F_OFD_SETLK = 36, 37
+_FLOCK = "hhqqi4x"  # struct flock of 64-bit Linux: type, whence, start, length, pid
+
+
+def _whole_file(kind: int) -> bytes:
+    return struct.pack(_FLOCK, kind, os.SEEK_SET, 0, 0, 0)
+
+
 @contextmanager
 def writer_lock(output_dir: Path) -> Generator[None]:
     """Hold the exclusive single-writer lock for an output directory; fail fast if taken.
@@ -207,24 +217,27 @@ def writer_lock(output_dir: Path) -> Generator[None]:
     try:
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
             raise CaptureError("Run lock must be a regular file.", code="RUN_BLOCKED")
-        for pause in (0.01, 0.05, None):
-            try:
-                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if pause is None:
-                    raise CaptureError(
-                        "Another process is writing to this output directory.", code="RUN_BUSY"
-                    ) from None
-                # ``writer_active`` holds the lock for a moment; a real writer holds it longer.
-                time.sleep(pause)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise CaptureError(
+                "Another process is writing to this output directory.", code="RUN_BUSY"
+            ) from None
+        # flock alone decides who writes. This second lock only shows the writer to
+        # ``writer_active``: flock can be tried but not asked, and a reader that tries it holds it.
+        # A file system without these locks costs status the reason, never a writer its run.
+        with suppress(OSError):
+            fcntl.fcntl(descriptor, _F_OFD_SETLK, _whole_file(fcntl.F_WRLCK))
         yield
     finally:
         os.close(descriptor)
 
 
 def writer_active(output_dir: Path) -> bool:
-    """Whether a process holds the writer lock now; creates and changes nothing."""
+    """Whether a process holds the writer lock now.
+
+    Creates and changes nothing and takes no lock, so it never stands in a writer's way.
+    """
     control = output_dir / CONTROL_DIR
     try:
         if control.is_symlink():
@@ -235,15 +248,12 @@ def writer_active(output_dir: Path) -> bool:
     try:
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
             return False
-        # Shared, so that several readers do not take each other for a writer.
-        fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return True
+        found = fcntl.fcntl(descriptor, _F_OFD_GETLK, _whole_file(fcntl.F_RDLCK))
+        return struct.unpack(_FLOCK, found)[0] != fcntl.F_UNLCK
     except OSError:
         return False
     finally:
         os.close(descriptor)
-    return False
 
 
 @dataclass

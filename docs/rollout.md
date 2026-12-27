@@ -126,8 +126,9 @@ What the script enforces:
 
 - Resolves `<COMMIT>^{commit}` and sets `SOURCE_DATE_EPOCH` to the commit's Unix timestamp (`%ct`).
 - Takes the build backend, `hatchling==1.33.0` and all that it needs, from
-  [scripts/build-backend.txt](../scripts/build-backend.txt), each package with its hash; a package
-  that is missing there or has another hash ends the build.
+  [scripts/build-backend.txt](../scripts/build-backend.txt) of `<COMMIT>`, each package with its
+  hash; a package that is missing there or has another hash ends the build. For a commit from
+  before this file existed, the script uses the file of the checkout and prints a warning.
 - Builds with Python 3.12.13 from uv. The named uv version is 0.12.23; with another one the script
   prints a warning, and the comparison below shows whether the bytes are the same.
 - Exports the exact Git tree with `git archive`, builds the wheel twice in clean temporary

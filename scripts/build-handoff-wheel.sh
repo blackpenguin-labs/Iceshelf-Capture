@@ -16,7 +16,13 @@ epoch=$(git -C "$repo" show -s --format=%ct "$commit")
 output=$(cd -- "$2" && pwd -P)
 scratch=$(mktemp -d -- "$output/.capture-build.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
-cp -- "$(dirname -- "$0")/build-backend.txt" "$scratch/build-backend.txt"
+backend=scripts/build-backend.txt
+if git -C "$repo" cat-file -e "$commit:$backend" 2>/dev/null; then
+    git -C "$repo" show "$commit:$backend" > "$scratch/build-backend.txt"
+else
+    echo "warning: $commit names no build backend; using $backend of this checkout" >&2
+    cp -- "$repo/$backend" "$scratch/build-backend.txt"
+fi
 installed=$(uv --version)
 installed=${installed#uv }
 installed=${installed%% *}

@@ -41,6 +41,12 @@ from iceshelf_capture.worker_runner import (
     staged_job,
 )
 
+# Room for the other fields of a worker request, as in Apply's own check of its requests.
+REQUEST_OVERHEAD = 2048
+# Planned pages that one worker checks. Reading text back costs about 20 microseconds of its 30
+# CPU seconds for each character, so this leaves room for a host that is four times slower.
+CHECK_BYTES = 256 * 1024
+
 
 def digest_plan(plan: TextLayerPlan | TextLayerPlanV4) -> str:
     return sha256(canonical_json(plan.model_dump(mode="json", exclude={"plan_digest"})))
@@ -218,23 +224,46 @@ def observations(paths, manifest, profiles):
 
 
 def _unverifiable(data, output, font_sha256, mode, remaining) -> dict[str, str]:
-    """The pages whose text Apply's own check would refuse, with the reason to skip them."""
-    if all(page.decision == "skip" for page in output.pages):
-        return {}
+    """The pages whose text Apply's own check would refuse, with the reason to skip them.
+
+    The pages go to the worker in as many requests as their text needs. A page that is too
+    large for a request of its own could not reach Apply's worker either.
+    """
+    refused: dict[str, str] = {}
+    batches: list[list] = [[]]
+    empty = output.model_copy(update={"pages": ()})
+    space = remaining().request_bytes - REQUEST_OVERHEAD - len(empty.model_dump_json().encode())
+    used = 0
+    for page in output.pages:
+        if page.decision == "skip":
+            continue
+        size = len(page.model_dump_json().encode()) + 1
+        if size > space:
+            refused[str(page.page_number)] = "unverifiable_text"
+            continue
+        if used and used + size > min(space, CHECK_BYTES):
+            batches.append([])
+            used = 0
+        batches[-1].append(page)
+        used += size
+    if not batches[0]:
+        return refused
     with staged_job(data) as (path, _):
-        result = run_worker(
-            WorkerRequest(
-                operation="textlayer_text",
-                input_path=str(path),
-                layer_output=output,
-                font_sha256=font_sha256,
-            ),
-            mode=mode,
-            limits=remaining(),
-        ).result
-    if not isinstance(result, Engine) or result.name != "textlayer-text":
-        raise CaptureError("Missing text-layer text check.")
-    return result.parameters
+        for batch in batches:
+            result = run_worker(
+                WorkerRequest(
+                    operation="textlayer_text",
+                    input_path=str(path),
+                    layer_output=output.model_copy(update={"pages": tuple(batch)}),
+                    font_sha256=font_sha256,
+                ),
+                mode=mode,
+                limits=remaining(),
+            ).result
+            if not isinstance(result, Engine) or result.name != "textlayer-text":
+                raise CaptureError("Missing text-layer text check.")
+            refused.update(result.parameters)
+    return refused
 
 
 def create_textlayer_plan(

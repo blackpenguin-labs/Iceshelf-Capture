@@ -6,14 +6,17 @@ is the one that verifies the finished derivative, so the two cannot drift apart.
 
 import io
 import json
+from dataclasses import replace
 
 import pikepdf
 import pytest
 
 from corpus.scansim import Distortion, simulate
 from corpus.testpack import build
+from iceshelf_capture import textlayer_planning
 from iceshelf_capture.batch_compose import create_batch_plan
 from iceshelf_capture.batch_execution import apply_batch_plan
+from iceshelf_capture.limits import DEFAULT_LIMITS
 from iceshelf_capture.models_batch import Layout, LayoutOutput
 from iceshelf_capture.models_recognition import OCRRules, RecognitionProfile
 from iceshelf_capture.recognition import recognize_pdf
@@ -85,14 +88,22 @@ def reserved(tmp_path_factory):
     return _prepare(tmp_path_factory.mktemp("reserved"), "reserved", reserved_font=True)
 
 
-def _plan(tmp_path, prepared, line=None):
+def _plan(tmp_path, prepared, line=None, limits=DEFAULT_LIMITS):
+    """``line`` replaces the first line of the first page, a list all lines of that page."""
     run, observed = prepared
     observed = json.loads(json.dumps(observed))
-    if line is not None:
-        next(i for i in observed["observations"] if i["kind"] == "ocr_text")["value"] = line
+    items = observed["observations"]
+    first = next(item for item in items if item["kind"] == "ocr_text")
+    if isinstance(line, list):
+        page = first["source_page_id"]
+        others = [i for i in items if i["kind"] != "ocr_text" or i["source_page_id"] != page]
+        observed["observations"] = [*others, *({**first, "value": value} for value in line)]
+    elif line is not None:
+        first["value"] = line
     path = tmp_path / "observations.json"
     path.write_text(json.dumps(observed))
-    return create_textlayer_plan(run, [path], profiles=(PROFILE,)), run, path
+    plan = create_textlayer_plan(run, [path], profiles=(PROFILE,), _remaining=lambda: limits)
+    return plan, run, path
 
 
 def _apply(tmp_path, planned):
@@ -126,3 +137,55 @@ def test_a_page_with_the_reserved_font_name_is_skipped(tmp_path, reserved):
     assert (first.decision, first.reason) == ("skip", "reserved_font_resource")
     assert (second.decision, second.reason) == ("add", "ocr")
     assert _apply(tmp_path, planned) == "complete"
+
+
+def test_a_page_with_more_characters_than_one_font_holds_skips_only_itself(tmp_path, ordinary):
+    text = "".join(map(chr, range(0x10000, 0x10000 + 65535)))
+    lines = [text[start : start + 4096] for start in range(0, len(text), 4096)]
+    planned = _plan(tmp_path, ordinary, lines)
+    first, second = planned[0].outputs[0].pages
+    assert (first.decision, first.reason) == ("skip", "unverifiable_text")
+    assert (second.decision, second.reason) == ("add", "ocr")
+    assert _apply(tmp_path, planned) == "complete"
+
+
+@pytest.fixture
+def requests(monkeypatch):
+    """The page numbers of every text check that planning sends to a worker."""
+    sent, run_worker = [], textlayer_planning.run_worker
+
+    def recorded(request, **options):
+        if request.operation == "textlayer_text":
+            sent.append([page.page_number for page in request.layer_output.pages])
+        return run_worker(request, **options)
+
+    monkeypatch.setattr(textlayer_planning, "run_worker", recorded)
+    return sent
+
+
+def test_pages_that_exceed_one_request_together_are_checked_in_several(
+    tmp_path, ordinary, requests
+):
+    line = "a\x00" * 2048  # Six bytes for each NUL in the request.
+    planned = _plan(tmp_path, ordinary, [line] * 3)
+    assert requests == [[1, 2]]
+    # Each page fits into this request, both together do not.
+    limits = replace(DEFAULT_LIMITS, request_bytes=46_500)
+    assert _plan(tmp_path, ordinary, [line] * 3, limits)[0] == planned[0]
+    assert requests[1:] == [[1], [2]]
+
+
+def test_a_page_that_no_request_can_carry_is_skipped(tmp_path, ordinary, requests):
+    limits = replace(DEFAULT_LIMITS, request_bytes=24 * 1024)
+    planned = _plan(tmp_path, ordinary, ["Rechnung " * 400] * 10, limits)
+    first, second = planned[0].outputs[0].pages
+    assert (first.decision, first.reason) == ("skip", "unverifiable_text")
+    assert (second.decision, second.reason) == ("add", "ocr")
+    assert requests == [[2]]
+
+
+def test_one_worker_checks_a_bounded_amount_of_text(tmp_path, ordinary, requests, monkeypatch):
+    planned = _plan(tmp_path, ordinary)
+    monkeypatch.setattr(textlayer_planning, "CHECK_BYTES", 1)
+    assert _plan(tmp_path, ordinary)[0] == planned[0]
+    assert requests == [[1, 2], [1], [2]]

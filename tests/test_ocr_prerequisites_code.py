@@ -1,6 +1,8 @@
 """A missing OCR prerequisite of the host is not a rejected document (#76)."""
 
+import ctypes
 import json
+from types import SimpleNamespace
 
 import pytest
 from typer.testing import CliRunner
@@ -65,3 +67,20 @@ def test_other_rejections_stay_with_the_document():
 def test_a_response_with_a_contradicting_detail_is_invalid(code, detail):
     with pytest.raises(ValueError):
         WorkerFailure(code=code, detail=detail)
+
+
+def _missing(*_):
+    raise OSError("libtesseract.so.5: cannot open shared object file")
+
+
+@pytest.mark.tessdata
+@pytest.mark.parametrize(
+    "load", [_missing, lambda *_: SimpleNamespace()], ids=["no library", "no such function"]
+)
+def test_an_engine_library_that_does_not_load_is_a_host_condition(monkeypatch, load):
+    from iceshelf_capture.native_tesseract import Tesseract
+
+    monkeypatch.setattr(ctypes, "CDLL", load)
+    with pytest.raises(CaptureError) as caught:
+        Tesseract(("deu",))
+    assert _worker.rejection(caught.value).code == "OCR_UNAVAILABLE"

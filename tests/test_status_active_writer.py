@@ -10,6 +10,7 @@ from batch_helpers import make_input, make_plan
 
 from iceshelf_capture import journal, status
 from iceshelf_capture.batch_execution import apply_batch_plan
+from iceshelf_capture.errors import CaptureError
 from iceshelf_capture.journal import LOCK_NAME, journal_path
 from iceshelf_capture.status import run_status
 
@@ -157,20 +158,37 @@ def test_a_lock_that_is_not_a_plain_file_is_not_followed(tmp_path):
         assert run_status(tmp_path).state == "blocked"
 
 
-def test_a_starting_writer_survives_a_status_that_looks_at_the_lock(tmp_path, monkeypatch):
-    """Status holds the lock for a moment to see a writer; a writer starting then still starts."""
-    flock, probe = fcntl.flock, []
-
-    def flock_during_probe(descriptor, operation):
-        if operation & fcntl.LOCK_EX and not probe:
-            probe.append(os.open(tmp_path / ".spcap" / LOCK_NAME, os.O_RDONLY))
-            flock(probe[0], fcntl.LOCK_SH | fcntl.LOCK_NB)
-            try:
-                return flock(descriptor, operation)
-            finally:
-                os.close(probe[0])
-        return flock(descriptor, operation)
-
-    monkeypatch.setattr(fcntl, "flock", flock_during_probe)
+def test_a_status_that_pauses_at_any_moment_never_stops_a_starting_writer(tmp_path, monkeypatch):
+    """Looking at the lock takes no lock, so a writer that starts then is never RUN_BUSY."""
     with journal.writer_lock(tmp_path):
-        assert probe
+        pass
+    started, inside = [], []
+
+    def pausing(function):
+        def paused(*args, **kwargs):
+            result = function(*args, **kwargs)
+            if not inside:
+                inside.append(function)
+                with journal.writer_lock(tmp_path):
+                    started.append(function)
+                inside.clear()
+            return result
+
+        return paused
+
+    with monkeypatch.context() as patch:
+        for module, name in ((os, "open"), (os, "fstat"), (fcntl, "flock"), (fcntl, "fcntl")):
+            patch.setattr(module, name, pausing(getattr(module, name)))
+        assert journal.writer_active(tmp_path) is False
+    assert len(started) >= 3
+
+
+def test_a_second_writer_is_refused_without_a_pause(tmp_path, monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda _: pytest.fail("waited"))
+    with journal.writer_lock(tmp_path):
+        assert journal.writer_active(tmp_path)
+        with pytest.raises(CaptureError) as caught, journal.writer_lock(tmp_path):
+            pass
+        assert caught.value.code == "RUN_BUSY"
+        assert journal.writer_active(tmp_path)
+    assert not journal.writer_active(tmp_path)

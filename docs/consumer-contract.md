@@ -204,7 +204,7 @@ code was. A consumer that meets a code it does not know falls back to its `actio
 | `RUN_BLOCKED` | `operator` | The run directory is missing its journal, inconsistent, changed from outside, or records a completion without valid evidence. Nothing was changed; do not publish from it |
 | `IO_ERROR` | `operator` | The operating system refused a file operation; context `errno` is the errno name |
 | `ISOLATION_UNAVAILABLE` | `operator` | Strict isolation cannot be established on this host. Context `{"worker":"unsupported_installation"}` identifies a worker installation rejected before native work starts |
-| `OCR_UNAVAILABLE` | `operator` | Text recognition is not usable on this host: the requested language data or the glyphless font is missing, or the engine does not start. The document was not judged. A language that the profile should not name ends here as well |
+| `OCR_UNAVAILABLE` | `operator` | Text recognition is not usable on this host: the requested language data or the glyphless font is missing, or the engine library is not installed or does not start. The document was not judged. A language that the profile should not name ends here as well |
 | `WORKER_CRASH` | `operator` | The isolated worker failed without a classified result. Context `worker` is `internal_error` or `os_error` when the worker ran and reported the failure itself, and absent when the process died or could not be started |
 | `WORKER_PROTOCOL` | `operator` | The request to or the response from the isolated worker was invalid |
 | `OUTPUT_INVALID` | `operator` | The produced output failed verification; no result was published. Context `check` names the output check that failed, see [Output checks](#output-checks) |

@@ -27,8 +27,12 @@ class Tesseract:
         if orientation:
             _, osd_hash = language_data(("osd",))
             hashes.update(osd_hash)
-        self.lib = C.CDLL("libtesseract.so.5")
-        self._signatures()
+        try:
+            self.lib = C.CDLL("libtesseract.so.5")
+            self._signatures()
+        except (OSError, AttributeError):
+            # The library is not installed, or it is not the one this binding knows.
+            raise CaptureError(ENGINE_FAILED) from None
         self.engine = Engine(
             name="tesseract",
             version=self.lib.TessVersion().decode(),

@@ -109,6 +109,54 @@ def test_another_uv_version_is_named(build):
     assert "warning: uv 0.14.0 is installed; the named build uses uv 0.12.23" in result.stderr
 
 
+def _commit(repo, message):
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    subprocess.run(
+        ["git", *identity, "-c", "commit.gpgsign=false", "commit", "-qm", message],
+        cwd=repo,
+        check=True,
+    )
+
+
+def test_the_build_backend_comes_from_the_requested_commit(tmp_path):
+    """The checkout may be at another commit; one before #78 names no backend of its own."""
+    repo, tools = tmp_path / "repo", tmp_path / "tools"
+    scripts = repo / "scripts"
+    scripts.mkdir(parents=True)
+    tools.mkdir()
+    (tools / "uv").write_text(
+        UV.replace("mkdir dist", 'cat ../build-backend.txt >> "$FAKE_LOG"\nmkdir dist')
+    )
+    (tools / "uv").chmod(0o755)
+    (scripts / SCRIPT.name).write_bytes(SCRIPT.read_bytes())
+    (scripts / SCRIPT.name).chmod(0o755)
+    subprocess.run(["git", "init", "-q", repo], check=True)
+    _commit(repo, "before #78")
+    for backend in ("requested", "newer"):
+        (scripts / BACKEND.name).write_text(f"backend {backend}\n")
+        _commit(repo, backend)
+    (scripts / BACKEND.name).write_text("backend uncommitted\n")
+    for commit, backend in (("HEAD~1", "requested"), ("HEAD", "newer"), ("HEAD~2", "uncommitted")):
+        output, log = tmp_path / f"output-{backend}", tmp_path / f"log-{backend}"
+        output.mkdir()
+        result = subprocess.run(
+            [scripts / SCRIPT.name, commit, output],
+            env={
+                **os.environ,
+                "PATH": f"{tools}:{os.environ['PATH']}",
+                "FAKE_LOG": str(log),
+                "FAKE_NAME": NAME,
+            },
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, result.stderr
+        used = [line for line in log.read_text().splitlines() if line.startswith("backend ")]
+        assert used == [f"backend {backend}"] * 2
+        assert ("names no build backend" in result.stderr) == (backend == "uncommitted")
+
+
 def test_the_job_prints_the_digest_of_the_pushed_commit_and_uploads_nothing():
     body, found = job("handoff-wheel"), steps("handoff-wheel")
     # Every commit on main gets a digest, also one that only changes documentation: the commit

@@ -176,38 +176,45 @@ def check_text(document, index, planned):
 def probe_text(request):
     """Name the pages whose lines ``check_text`` would refuse after Apply.
 
-    Each planned page is written as an empty page with the boxes, the rotation and the text
-    program of the real one, and read back with the same check as the finished derivative.
+    Each page is written as an empty page with the boxes, the rotation and the text program of
+    the real one and a font of its own, so that no page decides about another one. It is read
+    back with the same check as the finished derivative.
     So planning and verification cannot disagree about which text survives.
     """
     from iceshelf_capture.artifact_store import _read
 
-    output = request.layer_output
     source = _read(Path(request.input_path), request.limits.file_size_bytes)
-    planned = [page for page in output.pages if page.decision == "add"]
-    codes = alphabet(planned)
-    buffer = io.BytesIO()
+    buffer, written, refused = io.BytesIO(), [], {}
     with _open(source) as original, pikepdf.new() as pdf:
-        font = make_font(pdf, codes, font_data())
-        for page in planned:
+        data = font_data()
+        for page in request.layer_output.pages:
+            try:
+                codes = alphabet([page])
+            except CaptureError:
+                # More characters than one font holds: no derivative can carry this page.
+                refused[str(page.page_number)] = "unverifiable_text"
+                continue
             before = original.pages[page.page_number - 1]
             pdf.add_blank_page(page_size=(100, 100))
             target = pdf.pages[-1].obj
             target["/MediaBox"] = pikepdf.Array(media_box(before))
             target["/CropBox"] = pikepdf.Array(crop_box(before))
             target["/Rotate"] = page.rotation_clockwise
-            target["/Resources"] = pikepdf.Dictionary(Font=pikepdf.Dictionary({FONT_NAME: font}))
+            target["/Resources"] = pikepdf.Dictionary(
+                Font=pikepdf.Dictionary({FONT_NAME: make_font(pdf, codes, data)})
+            )
             target["/Contents"] = pikepdf.Array(
                 [pdf.make_stream(b"q\n"), pdf.make_stream(program(page, codes))]
             )
+            written.append(page)
         pdf.save(buffer)
-    refused = {}
-    with pdfium.PdfDocument(buffer.getvalue()) as document:
-        for index, page in enumerate(planned):
-            try:
-                check_text(document, index, page)
-            except CaptureError:
-                refused[str(page.page_number)] = "unverifiable_text"
+    if written:
+        with pdfium.PdfDocument(buffer.getvalue()) as document:
+            for index, page in enumerate(written):
+                try:
+                    check_text(document, index, page)
+                except CaptureError:
+                    refused[str(page.page_number)] = "unverifiable_text"
     return Engine(name="textlayer-text", version="1", parameters=refused)
 
 

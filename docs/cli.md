@@ -190,8 +190,10 @@ Status is not a transaction, but an active writer never makes a healthy run look
 another process holds the run lock, or the journal changes during the inspection, the answer is
 the state that was read (`resumable` or a verified `complete`) or `resumable` with the reason
 `writer_active` and without file lists. It means "read again later". A run that is really blocked
-and has no writer is reported as `blocked` at once. To see a writer, status looks at an existing
-lock file for a moment and creates none.
+and has no writer is reported as `blocked` at once. To see a writer, status asks for
+the lock of an existing lock file. It creates no file and takes no lock, so it never makes a
+starting writer fail with `RUN_BUSY`. On a file system without open file description locks it cannot see
+a writer, and only a change of the journal tells it that one is active.
 
 `iceshelf-capture apply --resume` is delivered alongside status and only resumes unchanged runs: plan,
 ordered inputs, engine versions, isolation and published hashes must still match. A completed

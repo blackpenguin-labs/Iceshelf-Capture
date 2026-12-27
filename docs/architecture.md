@@ -1334,13 +1334,20 @@ stays network-free.
   terminal `JobState`; send `DELETE` (404 tolerated) for every job whose create request returned a
   URL that passed validation, also on errors, `SIGTERM`, and `SIGINT`. When that request fails
   after the device may have accepted the job (timeout, stop signal, missing or unsafe `Location`),
-  no `DELETE` is sent and the error ends with `The scan job may remain on the device.` A stop
-  signal in the short moment between the answer and the start of the download can leave the job
-  without this notice. A stop signal sent to the process ends the job at once, also while the device holds
-  `NextDocument`: the helper threads (the status poller and every request's deadline timer)
-  start with `SIGINT` and `SIGTERM` blocked, so the kernel delivers them only to the main thread,
-  whose handler interrupts the blocking read. The `DELETE` that follows is bounded by `--timeout`, not by
-  `--document-timeout` (#210).
+  no `DELETE` is sent and the error ends with `The scan job may remain on the device.`
+- **Stop signals.** The handler only records `SIGTERM` or `SIGINT`; it raises solely inside the
+  blocking parts (the first status request, the create request, the download, and the isolated
+  inspect), at most once, so a later signal does not interrupt the cleanup. Everywhere else the
+  pull checks the record at defined points. A signal between the create answer and the download
+  is therefore raised where the `DELETE` follows (#84), and every stop before the hand-over is
+  reported as `failed` with reason `transport_error` and the signal's name, with either a
+  `DELETE` or the notice above; completed documents go to the quarantine. If the isolation itself
+  is unavailable the reason stays `inspect_unavailable`, and the error still names the signal. A
+  started hand-over is finished and reported as what it became. The helper threads (the status
+  poller and every request's deadline timer) start with both signals blocked, so the kernel
+  delivers them only to the main thread and a blocking `NextDocument` read ends at once. The
+  `DELETE` that follows is bounded by `--timeout`, not by `--document-timeout` (#210). The
+  CLI installs the handler; a library host passes a `StopRequest` and installs its `receive`.
 - **Acceptance gate.** The names that `download()` completed are the job's document evidence and
   are cross-checked against a rewound listing of `STATE/downloads` before the hand-over (#101).
   Hand over only if `JobState` is `Completed`, exactly one document arrived,

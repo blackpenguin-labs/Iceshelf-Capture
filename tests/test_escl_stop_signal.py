@@ -1,0 +1,217 @@
+"""A stop signal at any point of escl-pull ends the job accounted for (#84).
+
+The handler only records the signal. It interrupts blocking calls; everywhere else the pull
+notices it at defined points, so no signal can fall between the create answer and the DELETE.
+"""
+
+import errno
+import json
+import signal
+
+import pytest
+from typer.testing import CliRunner
+
+from iceshelf_capture import escl_pull as pull_module
+from iceshelf_capture import worker_runner
+from iceshelf_capture.cli import app
+from iceshelf_capture.errors import IsolationError
+from iceshelf_capture.escl_protocol import JOB_MAY_REMAIN, Client, ProtocolError
+from tests.escl_sim import EsclSimulator, e1_one_sheet, e3_panel_cancel
+from tests.thread_signals import STOP_SIGNALS
+
+pytestmark = pytest.mark.parametrize("signum", STOP_SIGNALS)
+
+
+@pytest.fixture
+def roots(tmp_path):
+    spool, state = tmp_path / "spool", tmp_path / "state"
+    spool.mkdir()
+    state.mkdir(mode=0o700)
+    return spool, state
+
+
+@pytest.fixture
+def at(monkeypatch, signum):
+    """Raise the stop signal in the main thread when ``owner.name`` is called, before or after."""
+
+    def patch(owner, name, *, after=False):
+        real = getattr(owner, name)
+
+        def signalled(*args, **kwargs):
+            if not after:
+                signal.raise_signal(signum)
+            result = real(*args, **kwargs)
+            if after:
+                signal.raise_signal(signum)
+            return result
+
+        monkeypatch.setattr(owner, name, signalled)
+
+    return patch
+
+
+def pull(sim, roots):
+    args = ["escl-pull", sim.url, str(roots[0]), "--state", str(roots[1])]
+    args += ["--pin", sim.tls.fingerprint_sha256]
+    args += ["--isolation", "limits-only", "--poll-interval", "0.005"]
+    result = CliRunner().invoke(app, args)
+    report = json.loads(result.stdout)
+    return result.exit_code, report, [r.method for r in sim.requests]
+
+
+def assert_stopped(roots, signum, code, report):
+    assert (code, report["outcome"], report["reason"]) == (4, "failed", "transport_error"), report
+    message = f"Job interrupted by {signal.Signals(signum).name}."
+    assert report["error"].startswith(message)
+    assert report["error"].count(message) == 1
+    assert report["receipt"] is None
+    assert not list(roots[0].iterdir())
+
+
+def quarantined(report):
+    return [receipt["reason"] for receipt in report["quarantine_receipts"]]
+
+
+def test_before_the_create_request(roots, tls_material, at, signum):
+    at(Client, "create")
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+        code, report, methods = pull(sim, roots)
+    assert_stopped(roots, signum, code, report)
+    assert methods == ["GET"]
+    assert JOB_MAY_REMAIN not in report["error"]
+
+
+def test_while_the_create_answer_is_read(roots, tls_material, at, signum):
+    at(Client, "job_path")
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+        code, report, methods = pull(sim, roots)
+    assert_stopped(roots, signum, code, report)
+    assert "DELETE" in methods or report["error"].endswith(JOB_MAY_REMAIN)
+
+
+@pytest.mark.parametrize("after", [False, True])
+def test_between_the_create_answer_and_the_download(roots, tls_material, at, signum, after):
+    if after:
+        at(Client, "create", after=True)
+    else:
+        at(pull_module, "Evidence")
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+        code, report, methods = pull(sim, roots)
+    assert_stopped(roots, signum, code, report)
+    assert methods.count("DELETE") == 1
+    assert JOB_MAY_REMAIN not in report["error"]
+
+
+def test_after_a_document_was_stored(roots, tls_material, at, signum):
+    at(pull_module, "fault_point")
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+        code, report, methods = pull(sim, roots)
+    assert_stopped(roots, signum, code, report)
+    assert methods.count("DELETE") == 1
+    assert quarantined(report) == ["transport_error"]
+
+
+@pytest.mark.parametrize("scenario", [e1_one_sheet, e3_panel_cancel])
+def test_during_the_delete(roots, tls_material, at, signum, scenario):
+    replay = scenario()
+    replay.initial_adf_state = "ScannerAdfLoaded"
+    at(Client, "delete")
+    with EsclSimulator(replay, tls_material) as sim:
+        code, report, methods = pull(sim, roots)
+    assert_stopped(roots, signum, code, report)
+    assert methods.count("DELETE") == 1
+
+
+def test_a_second_signal_does_not_interrupt_the_delete(roots, tls_material, at, signum):
+    at(pull_module, "Evidence")
+    at(Client, "delete")
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+        code, report, methods = pull(sim, roots)
+    assert_stopped(roots, signum, code, report)
+    assert methods.count("DELETE") == 1
+
+
+def test_a_failed_delete_does_not_hide_the_signal(roots, tls_material, at, signum, monkeypatch):
+    def refused(client, job):
+        raise ProtocolError("DELETE returned HTTP 500.")
+
+    monkeypatch.setattr(Client, "delete", refused)
+    at(pull_module, "Evidence")
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+        code, report, _ = pull(sim, roots)
+    assert_stopped(roots, signum, code, report)
+    assert report["error"].endswith(f"DELETE returned HTTP 500. {JOB_MAY_REMAIN}")
+
+
+def test_a_failed_listing_does_not_hide_the_signal(roots, tls_material, signum, monkeypatch):
+    real = pull_module.list_directory
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+
+        def failing(fd):
+            if any(r.method == "DELETE" for r in sim.requests):
+                signal.raise_signal(signum)
+                raise OSError(errno.EIO, "synthetic")
+            return real(fd)
+
+        monkeypatch.setattr(pull_module, "list_directory", failing)
+        code, report, methods = pull(sim, roots)
+    assert_stopped(roots, signum, code, report)
+    assert report["error"].endswith("EIO")
+    assert methods.count("DELETE") == 1
+
+
+def test_during_the_inspection(roots, tls_material, at, signum):
+    at(worker_runner, "inventory_snapshot_result")
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+        code, report, methods = pull(sim, roots)
+    assert_stopped(roots, signum, code, report)
+    assert methods.count("DELETE") == 1
+    assert quarantined(report) == ["transport_error"]
+
+
+@pytest.mark.parametrize("code", ["WORKER_CRASH", "ISOLATION_UNAVAILABLE"])
+def test_a_failed_inspection_does_not_hide_the_signal(
+    roots, tls_material, signum, monkeypatch, code
+):
+    """Ctrl-C reaches the worker too, and its failure can be on its way before the handler runs."""
+
+    class Failed(IsolationError):
+        @property
+        def code(self):
+            signal.raise_signal(signum)
+            return code
+
+        @code.setter
+        def code(self, value):
+            pass
+
+    def ended(*args, **kwargs):
+        raise Failed(code, "synthetic")
+
+    monkeypatch.setattr(worker_runner, "inventory_snapshot_result", ended)
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+        exit_code, report, _ = pull(sim, roots)
+    if code == "WORKER_CRASH":
+        assert_stopped(roots, signum, exit_code, report)
+        assert quarantined(report) == ["transport_error"]
+    else:
+        assert (exit_code, report["reason"]) == (4, "inspect_unavailable")
+        name = signal.Signals(signum).name
+        assert report["error"] == f"Job interrupted by {name}. ISOLATION_UNAVAILABLE"
+        assert not list(roots[0].iterdir())
+
+
+def test_right_before_the_hand_over(roots, tls_material, at, signum):
+    at(pull_module, "sha256")
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+        code, report, _ = pull(sim, roots)
+    assert_stopped(roots, signum, code, report)
+    assert quarantined(report) == ["transport_error"]
+
+
+def test_a_started_hand_over_is_finished_and_reported(roots, tls_material, at, signum):
+    at(pull_module.Handover, "promote")
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+        code, report, _ = pull(sim, roots)
+    assert (code, report["outcome"]) == (0, "promoted"), report
+    assert len(list(roots[0].glob("scan-*/*.pdf"))) == 1

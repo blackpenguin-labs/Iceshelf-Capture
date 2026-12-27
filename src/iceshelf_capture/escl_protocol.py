@@ -11,7 +11,8 @@ import ssl
 import threading
 import time
 import xml.etree.ElementTree as ET
-from contextlib import contextmanager
+from collections.abc import Callable
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from urllib.parse import urljoin, urlsplit
@@ -379,15 +380,23 @@ class Client:
                 raise ProtocolError("ScannerStatus XML exceeds size limit.")
             return parse_status(data)
 
-    def create(self, settings: bytes) -> str:
+    def create(
+        self,
+        settings: bytes,
+        interruptible: Callable[[], AbstractContextManager[None]] = nullcontext,
+    ) -> str:
         """The validated job path; without one no DELETE can be sent safely.
 
         A failure after the device may have accepted the job says so, because nothing here
-        removes that job.
+        removes that job. That covers a stop raised inside ``interruptible``, which ends before
+        the path is returned: a later stop finds a job that the caller deletes.
         """
         sent = threading.Event()
         try:
-            with self.request("POST", "/eSCL/ScanJobs", settings, sent=sent) as response:
+            with (
+                interruptible(),
+                self.request("POST", "/eSCL/ScanJobs", settings, sent=sent) as response,
+            ):
                 if response.status != 201:
                     sent.clear()  # the device answered that it created no job
                     raise ProtocolError(f"ScanJobs returned HTTP {response.status}.")

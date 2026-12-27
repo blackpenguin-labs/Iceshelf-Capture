@@ -10,7 +10,7 @@ import os
 import stat
 import struct
 from collections.abc import Generator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Literal
@@ -225,9 +225,15 @@ def writer_lock(output_dir: Path) -> Generator[None]:
             ) from None
         # flock alone decides who writes. This second lock only shows the writer to
         # ``writer_active``: flock can be tried but not asked, and a reader that tries it holds it.
-        # A file system without these locks costs status the reason, never a writer its run.
-        with suppress(OSError):
+        try:
             fcntl.fcntl(descriptor, _F_OFD_SETLK, _whole_file(fcntl.F_WRLCK))
+        except OSError as error:
+            # Another program locked the file: a writer that status cannot see must not start.
+            # A file system without these locks costs status the reason, not the writer its run.
+            if error.errno in (errno.EAGAIN, errno.EACCES):
+                raise CaptureError(
+                    "Another process is writing to this output directory.", code="RUN_BUSY"
+                ) from None
         yield
     finally:
         os.close(descriptor)
@@ -249,7 +255,9 @@ def writer_active(output_dir: Path) -> bool:
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
             return False
         found = fcntl.fcntl(descriptor, _F_OFD_GETLK, _whole_file(fcntl.F_RDLCK))
-        return struct.unpack(_FLOCK, found)[0] != fcntl.F_UNLCK
+        kind, *_, owner = struct.unpack(_FLOCK, found)
+        # The kernel names no process for such a lock; a record lock of another program has one.
+        return kind != fcntl.F_UNLCK and owner == -1
     except OSError:
         return False
     finally:

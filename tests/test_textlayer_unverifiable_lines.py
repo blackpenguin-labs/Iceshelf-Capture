@@ -19,6 +19,7 @@ from iceshelf_capture.batch_execution import apply_batch_plan
 from iceshelf_capture.limits import DEFAULT_LIMITS
 from iceshelf_capture.models_batch import Layout, LayoutOutput
 from iceshelf_capture.models_recognition import OCRRules, RecognitionProfile
+from iceshelf_capture.ocr_limits import MAX_LINES, MAX_PAGE_TEXT
 from iceshelf_capture.recognition import recognize_pdf
 from iceshelf_capture.status import run_status
 from iceshelf_capture.textlayer_execution import apply_textlayer_plan
@@ -140,7 +141,9 @@ def test_a_page_with_the_reserved_font_name_is_skipped(tmp_path, reserved):
 
 
 def test_a_page_with_more_characters_than_one_font_holds_skips_only_itself(tmp_path, ordinary):
-    text = "".join(map(chr, range(0x10000, 0x10000 + 65535)))
+    ranges = (range(0x20, 0xD800), range(0xE000, 0x10000 + 2079))
+    text = "".join(chr(code) for codes in ranges for code in codes)
+    assert len(text) == 65535
     lines = [text[start : start + 4096] for start in range(0, len(text), 4096)]
     planned = _plan(tmp_path, ordinary, lines)
     first, second = planned[0].outputs[0].pages
@@ -186,6 +189,21 @@ def test_a_page_that_no_request_can_carry_is_skipped(tmp_path, ordinary, request
 
 def test_one_worker_checks_a_bounded_amount_of_text(tmp_path, ordinary, requests, monkeypatch):
     planned = _plan(tmp_path, ordinary)
-    monkeypatch.setattr(textlayer_planning, "CHECK_BYTES", 1)
+    pages = [len(page.model_dump_json()) for page in planned[0].outputs[0].pages]
+    monkeypatch.setattr(textlayer_planning, "CHECK_BYTES", max(pages))
     assert _plan(tmp_path, ordinary)[0] == planned[0]
     assert requests == [[1, 2], [1], [2]]
+
+
+def test_a_page_with_more_text_than_one_worker_may_check_is_skipped(tmp_path, ordinary, requests):
+    """Recognition never writes that much: it stops at 65,536 characters for a page."""
+    planned = _plan(tmp_path, ordinary, ["Rechnung" * 512] * 65)
+    first, second = planned[0].outputs[0].pages
+    assert (first.decision, first.reason) == ("skip", "unverifiable_text")
+    assert (second.decision, second.reason) == ("add", "ocr")
+    assert requests == [[2]]
+
+
+def test_the_most_text_that_recognition_writes_for_a_page_is_checked(tmp_path, ordinary, requests):
+    _plan(tmp_path, ordinary, ["\u20ac" * (MAX_PAGE_TEXT // MAX_LINES)] * MAX_LINES)
+    assert sorted(sum(requests, [])) == [1, 2]

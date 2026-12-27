@@ -1,8 +1,11 @@
 """Status while a writer is active: never a terminal answer except a proven ``complete`` (#77)."""
 
+import errno
 import fcntl
 import os
 import shutil
+import subprocess
+import sys
 from contextlib import nullcontext
 
 import pytest
@@ -192,3 +195,42 @@ def test_a_second_writer_is_refused_without_a_pause(tmp_path, monkeypatch):
         assert caught.value.code == "RUN_BUSY"
         assert journal.writer_active(tmp_path)
     assert not journal.writer_active(tmp_path)
+
+
+FOREIGN = """
+import fcntl, sys
+with open(sys.argv[1], "r+b") as stream:
+    fcntl.lockf(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    print("locked", flush=True)
+    sys.stdin.read()
+"""
+
+
+def test_a_record_lock_of_another_program_is_not_a_writer(tmp_path):
+    """Only the lock of a Capture writer counts, and a writer that could not show it stops."""
+    with journal.writer_lock(tmp_path):
+        pass
+    command = [sys.executable, "-I", "-c", FOREIGN, tmp_path / ".spcap" / LOCK_NAME]
+    pipes = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE}
+    with subprocess.Popen(command, **pipes) as foreign:
+        assert foreign.stdout.readline() == b"locked\n"
+        assert not journal.writer_active(tmp_path)
+        assert run_status(tmp_path).state == "blocked"
+        with pytest.raises(CaptureError) as caught, journal.writer_lock(tmp_path):
+            pass
+        assert caught.value.code == "RUN_BUSY"
+        foreign.stdin.close()
+    with journal.writer_lock(tmp_path):
+        assert journal.writer_active(tmp_path)
+
+
+def test_a_file_system_without_these_locks_still_has_one_writer(tmp_path, monkeypatch):
+    def unsupported(*_):
+        raise OSError(errno.EINVAL, "Invalid argument")
+
+    monkeypatch.setattr(fcntl, "fcntl", unsupported)
+    with journal.writer_lock(tmp_path):
+        assert not journal.writer_active(tmp_path)
+        with pytest.raises(CaptureError) as caught, journal.writer_lock(tmp_path):
+            pass
+        assert caught.value.code == "RUN_BUSY"

@@ -44,7 +44,8 @@ from iceshelf_capture.worker_runner import (
 # Room for the other fields of a worker request, as in Apply's own check of its requests.
 REQUEST_OVERHEAD = 2048
 # Planned pages that one worker checks. Reading text back costs about 20 microseconds of its 30
-# CPU seconds for each character, so this leaves room for a host that is four times slower.
+# CPU seconds for each character, so this leaves room for a host that is four times slower. The
+# most text that recognition writes for a page (``ocr_limits``) fits.
 CHECK_BYTES = 256 * 1024
 
 
@@ -226,13 +227,14 @@ def observations(paths, manifest, profiles):
 def _unverifiable(data, output, font_sha256, mode, remaining) -> dict[str, str]:
     """The pages whose text Apply's own check would refuse, with the reason to skip them.
 
-    The pages go to the worker in as many requests as their text needs. A page that is too
-    large for a request of its own could not reach Apply's worker either.
+    The pages go to the worker in as many requests as their text needs. A page that alone is
+    too large for one has more text than recognition writes and is not checked.
     """
     refused: dict[str, str] = {}
     batches: list[list] = [[]]
     empty = output.model_copy(update={"pages": ()})
     space = remaining().request_bytes - REQUEST_OVERHEAD - len(empty.model_dump_json().encode())
+    space = min(space, CHECK_BYTES)
     used = 0
     for page in output.pages:
         if page.decision == "skip":
@@ -241,7 +243,7 @@ def _unverifiable(data, output, font_sha256, mode, remaining) -> dict[str, str]:
         if size > space:
             refused[str(page.page_number)] = "unverifiable_text"
             continue
-        if used and used + size > min(space, CHECK_BYTES):
+        if used + size > space:
             batches.append([])
             used = 0
         batches[-1].append(page)

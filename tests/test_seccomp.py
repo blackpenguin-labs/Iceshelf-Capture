@@ -12,9 +12,9 @@ from iceshelf_capture import isolation_linux, seccomp_linux
 from iceshelf_capture.errors import IsolationError
 
 SCRIPT = r"""
-import ctypes, errno, io, os, pathlib, socket, subprocess
-from iceshelf_capture.seccomp_linux import install_filter, _library
-lib = _library()
+import ctypes, errno, io, os, pathlib, socket, subprocess, sys
+from iceshelf_capture import seccomp_linux
+lib = seccomp_linux._library()
 numbers = {}
 for name in ('io_uring_setup', 'socket', 'clone3', 'unshare', 'mount_setattr',
              'open_tree', 'pidfd_open'):
@@ -24,9 +24,17 @@ for name in ('io_uring_setup', 'socket', 'clone3', 'unshare', 'mount_setattr',
         continue  # Absent on this architecture, not a callable raw syscall.
     assert number >= 0, (name, number)
     numbers[name] = number
+# The installed libseccomp may be older or newer than this syscall; the filter must deny it
+# with a library that knows the name and with one that does not.
+numbers['open_tree_attr'] = 467
+resolve, answer = lib.seccomp_syscall_resolve_name, int(sys.argv[1])
+lib.seccomp_syscall_resolve_name = (
+    lambda name: answer if name == b'open_tree_attr' else resolve(name)
+)
+seccomp_linux._library = lambda: lib
 libc = ctypes.CDLL(None, use_errno=True)
 libc.syscall.restype = ctypes.c_long
-install_filter()
+seccomp_linux.install_filter()
 for name, number in numbers.items():
     ctypes.set_errno(0)
     assert libc.syscall(ctypes.c_long(number), 0, 0, 0, 0, 0, 0) == -1, name
@@ -57,15 +65,16 @@ print('ok')
 """
 
 
+@pytest.mark.parametrize("resolved", [-1, 467])
 @pytest.mark.parametrize("sandbox", [False, True])
-def test_real_filter(sandbox):
+def test_real_filter(sandbox, resolved):
     try:
         isolation_linux.probe()
     except IsolationError:
         if os.environ.get("CI") == "true":
             pytest.fail("Strict isolation prerequisites unavailable in CI")
         pytest.skip("Strict isolation requires working bubblewrap namespaces and libseccomp")
-    command = [sys.executable, "-I", "-B", "-c", SCRIPT]
+    command = [sys.executable, "-I", "-B", "-c", SCRIPT, str(resolved)]
     if sandbox:
         command = isolation_linux.sandbox_command(command, read_only_files={}, writable_files={})
     result = subprocess.run(command, capture_output=True, text=True, timeout=20)
@@ -141,3 +150,23 @@ def test_unsupported_arch(monkeypatch):
     monkeypatch.setattr(seccomp_linux.platform, "machine", lambda: "unsupported")
     with pytest.raises(IsolationError, match="ISOLATION_UNAVAILABLE"):
         seccomp_linux.install_filter()
+
+
+@pytest.mark.parametrize("known", [False, True])
+def test_a_syscall_newer_than_libseccomp_is_denied_by_number(monkeypatch, known):
+    lib = SimpleNamespace(
+        seccomp_init=Mock(return_value=123),
+        seccomp_release=Mock(),
+        seccomp_attr_set=Mock(return_value=0),
+        seccomp_syscall_resolve_name=Mock(
+            side_effect=lambda name: (467 if known else -1) if name == b"open_tree_attr" else 41
+        ),
+        seccomp_rule_add=Mock(return_value=0),
+        seccomp_load=Mock(return_value=0),
+    )
+    monkeypatch.setattr(seccomp_linux, "_library", lambda: lib)
+    monkeypatch.setattr(seccomp_linux.platform, "machine", lambda: "x86_64")
+    seccomp_linux.install_filter()
+    numbers = [call.args[2] for call in lib.seccomp_rule_add.call_args_list]
+    assert numbers.count(467) == 1 and len(numbers) == len(seccomp_linux._DENIED)
+    lib.seccomp_load.assert_called_once_with(123)

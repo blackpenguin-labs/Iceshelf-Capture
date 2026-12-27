@@ -5,8 +5,12 @@ ended in WORKER_TIMEOUT or RESOURCE_LIMIT carries a text_source with status "inc
 ocr_text lines. The blank rule must not read that as "recognition found nothing".
 """
 
-import pikepdf
+from types import SimpleNamespace
 
+import pikepdf
+import pytest
+
+from iceshelf_capture.blank_pages import is_blank
 from iceshelf_capture.models_blank import BlankPolicy, InkSet, PageInk
 from iceshelf_capture.models_observation import (
     Engine,
@@ -146,6 +150,24 @@ def test_a_page_whose_ocr_did_not_finish_is_not_excluded_as_blank(tmp_path):
 def test_a_page_whose_ocr_reported_a_doubt_is_not_excluded_as_blank(tmp_path):
     result = _case(tmp_path, "complete", ("OCR line bound exceeded",))
     assert [a for a in result.actions if a.operation == "exclude"] == []
+
+
+@pytest.mark.parametrize(
+    ("kind", "value"), [("ocr_text", "."), ("zone_text", ""), ("zone_text", None)]
+)
+def test_a_doubtful_line_or_zone_keeps_the_page(kind, value):
+    policy = BlankPolicy(min_background=200, max_ink_share=0.0006, max_extent_px=8)
+    record = PageInk(
+        source_page_id=f"sha256:{'a' * 64}:page:1",
+        background=251,
+        ink_share=0.0004,
+        largest_extent_px=6,
+        text_chars=0,
+        annotations=0,
+    )
+    common = {"kind": kind, "value": value, "text_source": None}
+    assert is_blank(policy, record, [SimpleNamespace(**common, review=())])
+    assert not is_blank(policy, record, [SimpleNamespace(**common, review=("Low confidence",))])
 
 
 def test_an_unknown_orientation_alone_does_not_keep_a_blank_page(tmp_path):

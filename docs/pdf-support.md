@@ -239,6 +239,7 @@ unchanged. Evidence for every operation:
 | Form widget on a deskewed page | the plan | planning and Apply | `UNSUPPORTED_FEATURE` |
 | Annotation on a deskewed page; a page class that cannot be deskewed; foreground that cannot fit at the configured floor | the deskew of that page | planning (all occurrences listed) and Apply (the first one) | `DESKEW_REJECTED` |
 | Encrypted input, and input the parser cannot read without repair | every operation and inspection | inventory, so before any other check; a page image, which has no inventory, when the worker reads the page's boxes | `INPUT_REJECTED` |
+| A page whose `/Contents` is not a stream or an array of streams, a page box that is not four finite numbers, a `/UserUnit` that is not a positive number, or a page tree `/Parent` that is not a dictionary and that the lookup of a page box, `/UserUnit`, or `/Rotate` reaches because no node below it has the entry | every operation and inspection; a page image only for the `/MediaBox` and `/CropBox` of its page | inventory; a page image when the worker reads the page's boxes | `INPUT_REJECTED` |
 
 A source that cannot be opened at all is not a rejection of this kind: the `OSError` keeps its
 type, and `error_report` classifies it as `IO_ERROR` with the action `operator`.

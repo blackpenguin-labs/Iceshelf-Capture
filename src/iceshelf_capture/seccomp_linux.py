@@ -12,10 +12,14 @@ _DENIED = (
     "execve execveat ptrace process_vm_readv process_vm_writev unshare setns mount "
     "umount2 pivot_root chroot init_module finit_module delete_module kexec_load "
     "kexec_file_load bpf keyctl add_key request_key perf_event_open userfaultfd "
-    "io_uring_setup io_uring_enter io_uring_register open_tree move_mount fsopen "
+    "io_uring_setup io_uring_enter io_uring_register open_tree open_tree_attr move_mount fsopen "
     "fsconfig fsmount fspick mount_setattr open_by_handle_at name_to_handle_at "
     "pidfd_getfd pidfd_open pidfd_send_signal process_madvise personality"
 ).split()
+# A libseccomp released before a syscall cannot resolve its name, although the running kernel
+# may already offer it. The rule then uses the number, which both supported architectures
+# (x86_64 and aarch64) share. A name that is missing here and unresolvable still fails closed.
+_NUMBERS = {"open_tree_attr": 467}
 
 
 def _library() -> ctypes.CDLL:
@@ -60,6 +64,8 @@ def install_filter() -> None:
             for name in _DENIED:
                 number = lib.seccomp_syscall_resolve_name(name.encode("ascii"))
                 if number == -1:  # __NR_SCMP_ERROR, not an architecture pseudo-syscall
+                    number = _NUMBERS.get(name, -1)
+                if number == -1:
                     raise IsolationError("ISOLATION_UNAVAILABLE")
                 # Other negative values are libseccomp pseudo-syscalls (e.g. fork
                 # on aarch64); libseccomp handles them when adding the rule.

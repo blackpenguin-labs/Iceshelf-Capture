@@ -617,8 +617,10 @@ an active user namespace, and that a host sentinel is invisible. It also compare
 in the caller and the isolated interpreter before starting a document job. The seccomp filter
 (`seccomp_linux.py`) denies with EPERM socket, process/thread creation, exec, ptrace,
 namespace/mount (including the new mount API), io_uring, pidfd, bpf, keyctl, and module
-syscalls, kills on a foreign architecture, and fails closed. Ubuntu 24.04+ hosts need an
-AppArmor profile granting `userns` to `/usr/bin/bwrap` (ADR 0002). Residual risks: the policy is
+syscalls, kills on a foreign architecture, and fails closed, also when libseccomp cannot
+resolve a denied name. The one exception is `open_tree_attr`, which is newer than many
+libseccomp releases: it is then denied by its number. Ubuntu 24.04+ hosts need an AppArmor
+profile granting `userns` to `/usr/bin/bwrap` (ADR 0002). Residual risks: the policy is
 a denylist; a same-UID host process racing the bind of a symlinked staging file is out of scope;
 output verification runs in a fresh worker but cannot prove content fidelity.
 In containers, the outer boundary is a seccomp profile that adds only bubblewrap's recorded
@@ -912,8 +914,9 @@ version from another origin is distinct evidence.
 The rule is one-sided, because a kept blank page is harmless and a dropped page with content is
 not. A page is blank only if it has no text layer and no annotation, its background reaches
 `min_background`, its ink share and extent stay within the policy, and recognition found no code
-and no value with a letter or digit. A page whose text recognition is incomplete or carries a
-review reason is kept: missing text is not evidence of a blank page. An unknown orientation or skew
+and no value with a letter or digit. A page whose text recognition is incomplete, or where the
+page, a line, or a zone carries a review reason, is kept: missing text is not evidence of a
+blank page. An unknown orientation or skew
 does not keep a page, because both are measured on text and every blank page reports them so.
 Limits are in `corpus/profiles/blank-policy.json`, explicit in the policy with no defaults.
 
@@ -1310,11 +1313,16 @@ stays network-free.
   also on errors, `SIGTERM`, and `SIGINT`. When the device may have accepted a job but its URL is
   unknown (create timed out, unusable `Location`), no `DELETE` is possible, and the error message
   ends with `The scan job may remain on the device.`
-  A stop signal sent to the process ends the job at once, also while the device holds
+  From the create request to the `DELETE`, `SIGINT` and `SIGTERM` are blocked except while the
+  documents are fetched and during the pause before another create attempt, so a signal can
+  neither lose a job the device has just created nor repeat or cut short its `DELETE`. A blocked
+  signal takes effect afterwards, and the report is then `failed` whatever else went wrong.
+  A stop signal sent to the process ends the fetching at once, also while the device holds
   `NextDocument`: the helper threads (the status poller and every request's deadline timer)
   start with `SIGINT` and `SIGTERM` blocked, so the kernel delivers them only to the main thread,
-  whose handler interrupts the blocking read. The `DELETE` that follows is bounded by `--timeout`, not by
-  `--document-timeout` (#210).
+  whose handler interrupts the blocking read. The poller first ends the status request that is
+  under way, so that no status is read after the `DELETE`. Both are bounded by `--timeout` per
+  attempt, not by `--document-timeout` (#210); the time to resolve a host name is up to the system.
 - **Acceptance gate.** The names that `download()` completed are the job's document evidence and
   are cross-checked against a rewound listing of `STATE/downloads` before the hand-over (#101).
   Hand over only if `JobState` is `Completed`, exactly one document arrived,

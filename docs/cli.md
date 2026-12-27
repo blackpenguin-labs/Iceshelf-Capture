@@ -342,7 +342,8 @@ multipick state. Anything else is quarantined with a reason; an empty ADF or a p
 writes nothing. It prints one `escl-pull/1` report; exit codes 0 promoted, 2 quarantined,
 3 no document or refused, 4 failed, 5 another run holds the state directory. A `SIGINT` or
 `SIGTERM` sent to the process stops a running job at once, also while the device holds
-`NextDocument`: the job is deleted (bounded by `--timeout`) and the report is `failed` with
+`NextDocument`; a create request that is under way is answered first. The job is deleted (each
+request bounded by `--timeout`) and the report is `failed` with
 reason `transport_error`, exit code 4. eSCL has no authentication: restrict the scanner to the
 host before use. Details:
 [architecture](architecture.md#escl-pull-adapter-s5b-58).

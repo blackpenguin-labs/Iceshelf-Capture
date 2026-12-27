@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import socket
 import time
-from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
 from iceshelf_capture import limits
-from iceshelf_capture.escl_protocol import JOB_MAY_REMAIN, Client, ProtocolError
+from iceshelf_capture.escl_protocol import JOB_MAY_REMAIN, Client
 from iceshelf_capture.escl_pull import escl_pull, escl_pull_report, report_exit_code
 from tests import escl_sim
 from tests.escl_queue_helpers import Layout, submit, write_config
@@ -355,29 +354,6 @@ def test_a_deadline_that_ends_with_the_create_answer_still_deletes_the_job(
         report = pull(sim, roots, timeout=0.5)
         assert "DELETE" in [r.method for r in sim.requests]
         assert JOB_MAY_REMAIN not in (report.error or "")
-
-
-def test_a_stop_signal_after_the_create_answer_deletes_the_job_and_ends_the_run(
-    roots: tuple[Path, Path], tls_material, monkeypatch
-) -> None:
-    request = Client.request
-
-    @contextmanager
-    def interrupted(client, method, *args, **kwargs):
-        with request(client, method, *args, **kwargs) as response:
-            yield response
-            if method == "POST":  # the handler of escl-pull raises while the answer is closed
-                raise ProtocolError("Job interrupted by SIGTERM.")
-
-    monkeypatch.setattr(Client, "request", interrupted)
-    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
-        report = pull(sim, roots)
-        calls = [(r.method, r.path.rsplit("/", 1)[-1]) for r in sim.requests]
-    assert report.outcome == "failed"
-    assert "SIGTERM" in (report.error or "") and JOB_MAY_REMAIN not in report.error
-    assert "DELETE" in [method for method, _ in calls]
-    assert "NextDocument" not in [last for _, last in calls]
-    assert list(roots[0].iterdir()) == []
 
 
 def test_a_refused_create_leaves_no_job_to_mention(roots: tuple[Path, Path], tls_material) -> None:

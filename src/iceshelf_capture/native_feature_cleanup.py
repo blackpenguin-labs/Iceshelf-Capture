@@ -145,7 +145,8 @@ def _own_annotations(derivative, page, annotations, owners, shared, repeated):
 def _own_popups(derivative, shared):
     """A note on several pages whose popup only one of them lists: each note gets its popup.
 
-    The popup leads back to one note. Every other note gets a copy on its own page.
+    The popup leads back to one note. Every other note gets a copy on its own page, without
+    the actions that PDF does not give a popup: form evidence counts them once, on their page.
     """
     taken = set()
     for page, note in shared:
@@ -155,6 +156,9 @@ def _own_popups(derivative, shared):
             continue
         taken.add(note.objgen)
         copy = derivative.make_indirect(pikepdf.Dictionary(popup))
+        for key in ("/A", "/AA"):
+            if key in copy:
+                del copy[key]
         copy["/P"], copy["/Parent"], note["/Popup"] = page, note, copy
         page["/Annots"].append(copy)
 

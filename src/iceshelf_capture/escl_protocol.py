@@ -11,7 +11,7 @@ import ssl
 import threading
 import time
 import xml.etree.ElementTree as ET
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from urllib.parse import urljoin, urlsplit
@@ -47,13 +47,54 @@ class ProtocolError(CaptureError):
     """Transport, pin, or protocol evidence could not be established."""
 
 
-class DeadlineExceeded(ProtocolError):
-    """The deadline ended while the caller was done with a complete response."""
+class Interrupted(ProtocolError):
+    """A stop signal. The handler of escl-pull raises it once and ignores later signals."""
 
 
 JOB_MAY_REMAIN = "The scan job may remain on the device."
 # The stop signals of escl-pull and escl-queue (cli_escl.py).
 STOP_SIGNALS = frozenset({signal.SIGINT, signal.SIGTERM})
+
+
+def _retry_after(value: str) -> float:
+    """The seconds a ``Retry-After`` header names, as a number or a date."""
+    for seconds in (float, lambda date: parsedate_to_datetime(date).timestamp() - time.time()):
+        try:
+            return seconds(value)
+        except Interrupted:  # a ValueError too, as every CaptureError
+            raise
+        except (ValueError, TypeError, OverflowError):
+            pass
+    return 0.1
+
+
+class StopSignals:
+    """Blocks the stop signals in this thread for the block it guards.
+
+    A blocked signal stays pending. The handler runs when the block ends, or in the part that
+    ``allowed`` encloses, and what it raises leaves from there and from no other line.
+    """
+
+    def __enter__(self) -> "StopSignals":
+        self.previous = signal.pthread_sigmask(signal.SIG_BLOCK, ())
+        try:
+            # Python runs the handler of a signal that has already arrived in this call.
+            signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+        except BaseException:
+            signal.pthread_sigmask(signal.SIG_SETMASK, self.previous)
+            raise
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        signal.pthread_sigmask(signal.SIG_SETMASK, self.previous)
+
+    @contextmanager
+    def allowed(self):
+        try:
+            signal.pthread_sigmask(signal.SIG_SETMASK, self.previous)
+            yield
+        finally:
+            signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
 
 
 def start_helper_thread(thread: threading.Thread) -> None:
@@ -65,11 +106,8 @@ def start_helper_thread(thread: threading.Thread) -> None:
     NextDocument returned, for up to ``--document-timeout`` (#210). A new thread inherits the
     signal mask of the thread that starts it, which gets its own mask back afterwards.
     """
-    previous = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
-    try:
+    with StopSignals():
         thread.start()
-    finally:
-        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
 
 @dataclass(frozen=True)
@@ -268,6 +306,8 @@ class Client:
             path = urlsplit(location).path
             target = urlsplit(urljoin(self.base_url, location))
             port = target.port or 443
+        except Interrupted:  # a ValueError too, as every CaptureError
+            raise
         except ValueError:
             raise ProtocolError("Invalid job URL.") from None
         if (
@@ -294,8 +334,12 @@ class Client:
         *,
         document=False,
         sent: threading.Event | None = None,
+        waiting=nullcontext,
     ):
-        """``sent`` is set while the device may have acted on a request without a known answer."""
+        """``sent`` is set while the device may have acted on a request without a known answer.
+
+        ``waiting`` encloses the pause before another attempt.
+        """
         sent = threading.Event() if sent is None else sent
         timeout = self.document_timeout if document else self.timeout
         for attempt in range(self.max_attempts):
@@ -337,14 +381,7 @@ class Client:
                     sent.clear()
                     if attempt + 1 == self.max_attempts:
                         raise ProtocolError("503 retry attempts exhausted.")
-                    raw = response.getheader("Retry-After", "0.1")
-                    try:
-                        delay = float(raw)
-                    except ValueError:
-                        try:
-                            delay = parsedate_to_datetime(raw).timestamp() - time.time()
-                        except (ValueError, TypeError, OverflowError):
-                            delay = 0.1
+                    delay = _retry_after(response.getheader("Retry-After", "0.1"))
                     if not math.isfinite(delay):
                         delay = self.retry_cap
                     delay = min(self.retry_cap, max(0, delay))
@@ -352,7 +389,8 @@ class Client:
                     timer.join()
                     response.close()
                     connection.close()
-                    time.sleep(delay)
+                    with waiting():
+                        time.sleep(delay)
                     continue
                 # Only failures before this point are transport errors. The caller's own
                 # exceptions (e.g. ENOSPC while writing a download) propagate unchanged;
@@ -360,14 +398,14 @@ class Client:
                 entered = True
                 yield _Body(response)
                 if expired.is_set():
-                    raise DeadlineExceeded("HTTPS request deadline exceeded.")
+                    raise ProtocolError("HTTPS request deadline exceeded.")
                 return
             except (OSError, http.client.HTTPException) as exc:
                 if entered:
                     raise
                 raise ProtocolError(f"HTTPS request failed: {type(exc).__name__}.") from None
             finally:
-                if timer is not None:
+                if timer is not None and timer.ident is not None:
                     timer.cancel()
                     timer.join()
                 if response is not None:
@@ -383,7 +421,7 @@ class Client:
                 raise ProtocolError("ScannerStatus XML exceeds size limit.")
             return parse_status(data)
 
-    def create(self, settings: bytes) -> str:
+    def create(self, settings: bytes, waiting=nullcontext) -> str:
         """The validated job path; without one no DELETE can be sent safely.
 
         A failure after the device may have accepted the job says so, because nothing here
@@ -392,7 +430,9 @@ class Client:
         sent = threading.Event()
         job = None
         try:
-            with self.request("POST", "/eSCL/ScanJobs", settings, sent=sent) as response:
+            with self.request(
+                "POST", "/eSCL/ScanJobs", settings, sent=sent, waiting=waiting
+            ) as response:
                 if response.status != 201:
                     sent.clear()  # the device answered that it created no job
                     raise ProtocolError(f"ScanJobs returned HTTP {response.status}.")
@@ -400,17 +440,13 @@ class Client:
                 if not location:
                     raise ProtocolError("ScanJobs omitted Location.")
                 job = self.job_path(location)
-        except DeadlineExceeded:
-            if job is None:
+        except (ProtocolError, OSError) as error:
+            if job is None or isinstance(error, Interrupted):
+                if sent.is_set():
+                    raise ProtocolError(f"{error} {JOB_MAY_REMAIN}") from None
                 raise
-            # The answer was complete when the deadline ended: the job is known and usable.
-        except ProtocolError as error:
-            if job is not None:  # a stop signal: the caller never learns of the job
-                self.delete(job)
-                raise
-            if sent.is_set():
-                raise ProtocolError(f"{error} {JOB_MAY_REMAIN}") from None
-            raise
+            # The answer was complete and names the job. How its connection ended (the deadline,
+            # an error while closing) does not matter: the job is usable and gets its DELETE.
         return job
 
     def delete(self, job: str) -> None:

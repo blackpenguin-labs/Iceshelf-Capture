@@ -133,7 +133,8 @@ def test_two_source_pages_that_list_one_annotation_own_it_separately(tmp_path, o
         assert {str(note.Contents) for note in notes} == {"note"}
 
 
-def test_a_popup_listed_only_on_the_second_page_refers_to_the_note_of_that_page(tmp_path):
+@pytest.mark.parametrize("action", [False, True])
+def test_a_popup_listed_only_on_the_second_page_refers_to_the_note_of_that_page(tmp_path, action):
     def shared_note_with_popup(pdf):
         note = pdf.make_indirect(
             Dictionary(Type=Name.Annot, Subtype=Name.Text, Rect=Array([50, 50, 60, 60]))
@@ -144,6 +145,8 @@ def test_a_popup_listed_only_on_the_second_page_refers_to_the_note_of_that_page(
             )
         )
         note.Popup = popup
+        if action:  # PDF gives a popup no action; one that is there anyway stays with its page
+            popup.AA = Dictionary(E=Dictionary(S=Name.Hide, T=String("other")))
         pdf.pages[0].obj.Annots = Array([note])
         pdf.pages[1].obj.Annots = Array([note, popup])
 
@@ -164,6 +167,10 @@ def test_a_popup_listed_only_on_the_second_page_refers_to_the_note_of_that_page(
             own, popup = page.obj.Annots
             assert (own.Popup.objgen, popup.Parent.objgen) == (popup.objgen, own.objgen)
             assert popup.get("/P", page.obj).objgen == page.obj.objgen
+        assert ["/AA" in page.obj.Annots[1] for page in (pdf.pages[0], pdf.pages[1])] == [
+            False,
+            action,
+        ]
     # Every reference leads to a listed annotation again, so the output can be planned itself.
     prepare("copy", [tmp_path / "out" / prepared.files[0]])
 

@@ -610,8 +610,10 @@ an active user namespace, and that a host sentinel is invisible. It also compare
 in the caller and the isolated interpreter before starting a document job. The seccomp filter
 (`seccomp_linux.py`) denies with EPERM socket, process/thread creation, exec, ptrace,
 namespace/mount (including the new mount API), io_uring, pidfd, bpf, keyctl, and module
-syscalls, kills on a foreign architecture, and fails closed. Ubuntu 24.04+ hosts need an
-AppArmor profile granting `userns` to `/usr/bin/bwrap` (ADR 0002). Residual risks: the policy is
+syscalls, kills on a foreign architecture, and fails closed, also when libseccomp cannot
+resolve a denied name. The one exception is `open_tree_attr`, which is newer than many
+libseccomp releases: it is then denied by its number. Ubuntu 24.04+ hosts need an AppArmor
+profile granting `userns` to `/usr/bin/bwrap` (ADR 0002). Residual risks: the policy is
 a denylist; a same-UID host process racing the bind of a symlinked staging file is out of scope;
 output verification runs in a fresh worker but cannot prove content fidelity.
 In containers, the outer boundary is a seccomp profile that adds only bubblewrap's recorded

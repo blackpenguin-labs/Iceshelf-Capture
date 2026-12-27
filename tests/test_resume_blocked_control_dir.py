@@ -197,6 +197,31 @@ def test_an_unreadable_journal_blocks_resume_like_status(interrupted, run, monke
     assert _listing(run) == before
 
 
+@pytest.mark.parametrize("name", (".", ".spcap", ".spcap/journal.jsonl", ". (listing)"))
+@pytest.mark.parametrize("locked", (True, False), ids=("lock", "no-lock"))
+def test_an_inaccessible_run_blocks_resume_like_status(interrupted, run, monkeypatch, locked, name):
+    """Missing search or read permission refuses the metadata of an entry or the listing."""
+    if not locked:
+        (run / ".spcap" / "lock").unlink()
+    before = _listing(run)
+    refused_path = run / name.removesuffix(" (listing)")
+
+    def refuse(real):
+        def call(path, *args, **kwargs):
+            if isinstance(path, (str, os.PathLike)) and Path(path) == refused_path:
+                raise PermissionError(errno.EACCES, "refused")
+            return real(path, *args, **kwargs)
+
+        return call
+
+    for call in ("listdir", "scandir") if name.endswith("(listing)") else ("stat", "lstat"):
+        monkeypatch.setattr(os, call, refuse(getattr(os, call)))
+    assert run_status(run).state == "blocked"
+    assert _resume(*interrupted[:2], run) == "RUN_BLOCKED"
+    monkeypatch.undo()
+    assert _listing(run) == before
+
+
 @pytest.mark.tessdata
 @pytest.mark.parametrize("mutate", MUTATIONS, ids=lambda f: f.__name__.strip("_"))
 def test_textlayer_resume_uses_the_same_check(layer_run, tmp_path, monkeypatch, mutate):  # noqa: F811

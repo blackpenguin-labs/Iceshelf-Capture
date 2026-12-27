@@ -227,7 +227,7 @@ def _unreadable_blocks():
         yield
     except OSError:
         raise CaptureError(
-            "Resume blocked: the control directory cannot be read.", code="RUN_BLOCKED"
+            "Resume blocked: the run directory cannot be read.", code="RUN_BLOCKED"
         ) from None
 
 
@@ -256,16 +256,20 @@ def resume_lock(output_dir: Path, resume: bool):
     if not resume:
         yield
         return
-    if output_dir.is_symlink():
-        raise CaptureError("Resume blocked: the run directory is a symlink.", code="RUN_BLOCKED")
     control = output_dir / ".spcap"
-    if not output_dir.is_dir() or control.is_symlink() or not control.is_dir():
-        raise CaptureError("Resume blocked: the run journal is missing.", code="RUN_BLOCKED")
-    # Do not create control files for a missing journal.
     with _unreadable_blocks():
-        journal_exists = (control / "journal.jsonl").is_file()
-    if not journal_exists:
-        raise CaptureError("Resume blocked: the run journal is missing.", code="RUN_BLOCKED")
+        if output_dir.is_symlink():
+            raise CaptureError(
+                "Resume blocked: the run directory is a symlink.", code="RUN_BLOCKED"
+            )
+        # Do not create control files for a missing journal.
+        if (
+            not output_dir.is_dir()
+            or control.is_symlink()
+            or not control.is_dir()
+            or not (control / "journal.jsonl").is_file()
+        ):
+            raise CaptureError("Resume blocked: the run journal is missing.", code="RUN_BLOCKED")
     # Taking the lock creates a missing lock file, which would already change a blocked run. No
     # crash of Apply leaves such a run, so the complete status check decides here.
     if not os.path.lexists(control / LOCK_NAME):
@@ -291,7 +295,8 @@ def run_context(output_dir: Path, resume: bool, identity: Started, names: set[st
             artifacts.add("features.json")
         if set(identity.artifacts) != artifacts:
             raise CaptureError("Run artifact names are inconsistent.")
-        run.check(artifacts)
+        with _unreadable_blocks():
+            run.check(artifacts)
         if not resume:
             append_record(output_dir, identity)
             fault_point("after-started")

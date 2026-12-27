@@ -176,14 +176,20 @@ def _check_ocr(result: ObservationSet, engine: Engine, profile=None) -> None:
 
 
 def check_stored_comparison(result: ObservationSet, page: int, profile) -> None:
-    """Hold a page of a stored set to the checks of a cached one before its comparison counts."""
+    """Hold a page of a stored set to the checks of a cached one when OCR may decide its turn.
+
+    A comparison that was due and is missing is a contradiction too. A page that the worker
+    limits left incomplete has neither text nor a comparison, so there is nothing to hold.
+    """
     items = tuple(o for o in result.observations if o.source_page_id.endswith(f":page:{page}"))
-    if not any(o.orientation_comparison is not None for o in items):
+    enabled = profile.geometry is not None and profile.geometry.ocr_comparison is not None
+    incomplete = any(o.text_source and o.text_source.status == "incomplete" for o in items)
+    if (not enabled or incomplete) and all(o.orientation_comparison is None for o in items):
         return
     single = result.model_copy(update={"pages": (page,), "observations": items})
     try:
         _check_shape(single, profile)
-        # _check_shape leaves exactly one text source.
+        # A comparison needs an OCR profile, and that leaves exactly one text source.
         _check_ocr(single, next(o.engine for o in items if o.kind == "text_source"), profile)
     except IsolationError:
         raise CaptureError(

@@ -453,8 +453,10 @@ It is off unless the profile names it.
   keep their raw values: `orientation_confidence` below the threshold with an empty `review`
   means that the comparison decided the page, and `orientation_comparison.orientation_degrees`
   is the correction.
+- `propose` and the text-layer plan check the observations of such a profile again. A set in which
+  a comparison is missing where it was due, or contradicts its page, is refused.
 - 0.2.0a4 and older reject such a profile and such observations.
-- Recognition takes longer for uncertain pages, because they are read two or three times.
+- Recognition takes longer for uncertain pages, because they are read up to three times.
 
 ### Text layers after 0.2.0a4
 

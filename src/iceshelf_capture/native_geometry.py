@@ -5,6 +5,7 @@ import math
 from PIL import Image
 
 from iceshelf_capture.models_observation import Observation
+from iceshelf_capture.orientation_comparison import STOPPED, UNDECIDED, UNKNOWN, compare
 
 
 def turn_upright(image, degrees):
@@ -29,7 +30,12 @@ def original_pixel(point, width, height, degrees):
     return point
 
 
-def observe(image, geometry, context, osd, layout):
+def observe(image, geometry, context, osd, layout, *, read=None, stopped=False):
+    """Orientation and skew of a page.
+
+    ``read(degrees)`` returns the OCR lines after a turn and lets OCR decide an uncertain
+    orientation (#85); ``stopped`` records that the parent had to leave this out.
+    """
     rules = context.profile.geometry
     observations, correction, known = [], 0, True
 
@@ -47,16 +53,29 @@ def observe(image, geometry, context, osd, layout):
     if rules.orientation:
         detected, confidence = osd.orientation(image, geometry.dpi)
         known = detected is not None and confidence >= rules.min_orientation_confidence
+        correction = detected if known else 0
+        evidence, review = {}, () if known else (UNKNOWN,)
+        if not known and stopped:
+            review = (UNKNOWN, STOPPED)
+        elif not known and read is not None:
+            found = compare(
+                lambda turn: ((o.text, o.box, o.confidence) for o in read(turn)[0]),
+                rules.ocr_comparison,
+            )
+            evidence = {"orientation_comparison": found}
+            known = found.orientation_degrees is not None
+            correction = found.orientation_degrees if known else 0
+            review = () if known else (UNKNOWN, UNDECIDED)
         observations.append(
             item(
                 "orientation",
                 osd,
                 orientation_degrees=detected,
                 orientation_confidence=confidence,
-                review=() if known else ("Orientation unknown or below minimum OSD confidence",),
+                review=review,
+                **evidence,
             )
         )
-        correction = detected if known else 0
     upright = turn_upright(image, correction)
     if rules.skew:
         angle = layout.skew(upright, geometry.dpi) if known else None

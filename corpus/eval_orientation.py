@@ -1,17 +1,26 @@
-"""Calibrate OSD confidence and clockwise skew on synthetic OCR sheets only."""
+"""Calibrate OSD, the OCR comparison, and clockwise skew on synthetic pages only."""
 
 import io
 import json
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pikepdf
 
 from corpus.eval_ocr import PROFILE, metrics
+from corpus.orientation_pages import CONTROLS, READABLE, pages
 from corpus.scansim import Distortion, simulate
 from corpus.testpack import build
-from iceshelf_capture.models_recognition import load_profile
+from iceshelf_capture.models_recognition import (
+    GeometryRules,
+    OCRRules,
+    OrientationComparisonRules,
+    RecognitionProfile,
+    load_profile,
+)
+from iceshelf_capture.orientation_comparison import correction
 from iceshelf_capture.recognition import recognize_pdf
 
 
@@ -45,6 +54,80 @@ def sparse_sheet(native, height):
         stream = io.BytesIO()
         pdf.save(stream)
     return stream.getvalue()
+
+
+CERTAIN = GeometryRules().min_orientation_confidence
+# No OSD result counts as certain here, so that every page kind goes through the comparison.
+COMPARISON = RecognitionProfile(
+    name="orientation-comparison",
+    revision=1,
+    dpi=200,
+    ocr=OCRRules(languages=("deu",), pages="scanned"),
+    geometry=GeometryRules(
+        min_orientation_confidence=1000, ocr_comparison=OrientationComparisonRules()
+    ),
+)
+SEEDS = 3
+
+
+KINDS = [kind for kind in (*READABLE, *CONTROLS) for _ in range(4)]
+
+
+def compared_scan(seed, root):
+    """Every page kind in all four directions."""
+    tilt = Distortion(skew_degrees=(0, 1.5, -1.5)[seed % 3], noise_amplitude=4)
+    with pikepdf.open(io.BytesIO(simulate(pages(KINDS, seed=seed), [tilt], seed=seed))) as pdf:
+        for index, page in enumerate(pdf.pages):
+            page.obj.Rotate = 90 * (index % 4)
+        path = root / f"compared-{seed}.pdf"
+        pdf.save(path)
+    return path
+
+
+def compared(seed, path):
+    """One row per page of a compared scan."""
+    result = recognize_pdf(path, COMPARISON)
+    found = [o for o in result.observations if o.kind == "orientation"]
+    rows = []
+    for index, (kind, item) in enumerate(zip(KINDS, found, strict=True)):
+        turn = correction(item, COMPARISON.geometry)
+        certain = item.orientation_confidence is not None and item.orientation_confidence >= CERTAIN
+        osd = item.orientation_degrees if certain else None
+        expected = -90 * (index % 4) % 360
+        # No direction can be proved on a control page: the comparison must leave it alone.
+        allowed = (None,) if kind in CONTROLS else (None, expected)
+        rows.append(
+            {
+                "kind": kind,
+                "seed": seed,
+                "rotate": 90 * (index % 4),
+                "osd_confidence": item.orientation_confidence,
+                "certain_osd_cw": osd,
+                "comparison_cw": turn,
+                "wrong": osd not in (None, expected) or turn not in allowed,
+            }
+        )
+    return rows
+
+
+def evaluate_comparison(seeds=SEEDS):
+    with tempfile.TemporaryDirectory(prefix="iceshelf-capture-comparison-") as directory:
+        # PDFium renders the scans in this process and is not thread-safe; recognition is.
+        scans = [compared_scan(seed, Path(directory)) for seed in range(seeds)]
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            rows = [row for part in pool.map(compared, range(seeds), scans) for row in part]
+    return {
+        "kinds": {
+            kind: {
+                "pages": len(own),
+                "certain_osd": sum(row["certain_osd_cw"] is not None for row in own),
+                "decided_by_comparison": sum(row["comparison_cw"] is not None for row in own),
+            }
+            for kind in (*READABLE, *CONTROLS)
+            for own in [[row for row in rows if row["kind"] == kind]]
+        },
+        "wrong_turns": [row for row in rows if row["wrong"]],
+    }
 
 
 def evaluate():
@@ -94,8 +177,6 @@ def evaluate():
         upside.write_bytes(simulate(native, [Distortion(upside_down=True, skew_degrees=-2)]))
         baseline = profile.model_dump()
         baseline["geometry"] = None
-        from iceshelf_capture.models_recognition import RecognitionProfile
-
         scores = {}
         for name, policy in (
             ("before", RecognitionProfile.model_validate(baseline)),
@@ -105,15 +186,18 @@ def evaluate():
             scores[name] = metrics(
                 truth, "\n".join(o.value for o in result.observations if o.kind == "ocr_text")
             )
+    comparison = evaluate_comparison()
     return {
         "tool": "eval_orientation",
+        "comparison": comparison,
         "orientations": rows,
         "sparse_controls": sparse,
         "upside_down": scores,
         "threshold": profile.geometry.min_orientation_confidence,
         "ok": all(row["ok"] for row in rows + sparse)
         and scores["after"]["cer"] <= 0.02
-        and scores["after"]["word_recall"] >= 0.95,
+        and scores["after"]["word_recall"] >= 0.95
+        and not comparison["wrong_turns"],
     }
 
 

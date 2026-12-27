@@ -21,6 +21,7 @@ from iceshelf_capture.models_observation import (
 )
 from iceshelf_capture.models_recognition import RecognitionProfile, profile_digest
 from iceshelf_capture.ocr_limits import MAX_LINE_TEXT, MAX_LINES, MAX_PAGE_TEXT
+from iceshelf_capture.orientation_comparison import STOPPED
 from iceshelf_capture.pdf_io import _snapshot
 from iceshelf_capture.publication import sha256
 from iceshelf_capture.recognition_cache import artifact_key, code_reader, load_page, reusable
@@ -30,6 +31,8 @@ from iceshelf_capture.worker_runner import inventory_snapshot_result, run_worker
 MAX_JOB_PAGES = 25
 # Two pages, estimated at <=10 s each, leave headroom under 30 s CPU / 60 s wall.
 MAX_OCR_JOB_PAGES = 2
+# An orientation comparison reads a page up to three times (#85).
+MAX_COMPARISON_JOB_PAGES = 1
 
 
 def _estimated_pixels(page: SourcePage, dpi: float) -> int:
@@ -44,11 +47,11 @@ def _estimated_pixels(page: SourcePage, dpi: float) -> int:
 
 
 def plan_jobs(
-    pages: tuple[SourcePage, ...], dpi: float, *, ocr: bool = False
+    pages: tuple[SourcePage, ...], dpi: float, *, ocr: bool = False, compare: bool = False
 ) -> tuple[tuple[int, ...], ...]:
     """Bound pixel work and OCR's estimated time; the child enforces actual limits."""
     jobs, current, pixels = [], [], 0
-    cap = MAX_OCR_JOB_PAGES if ocr else MAX_JOB_PAGES
+    cap = MAX_COMPARISON_JOB_PAGES if compare else MAX_OCR_JOB_PAGES if ocr else MAX_JOB_PAGES
     for page in pages:
         need = _estimated_pixels(page, dpi)
         if current and (pixels + need > MAX_JOB_PIXELS or len(current) == cap):
@@ -229,11 +232,17 @@ def recognize_pdf(
                     page_results[page.page_number] = result
         pending = tuple(p for p in inventory.pages if p.page_number not in page_results)
 
-        def execute(pages):
+        comparing = profile.geometry is not None and profile.geometry.ocr_comparison is not None
+
+        def execute(pages, compare=comparing):
             try:
                 response = run_worker(
                     WorkerRequest(
-                        operation="recognize", input_path=str(source), profile=profile, pages=pages
+                        operation="recognize",
+                        input_path=str(source),
+                        profile=profile,
+                        pages=pages,
+                        compare_orientation=compare,
                     ),
                     mode=mode,
                     limits=limits.DEFAULT_LIMITS,
@@ -243,6 +252,8 @@ def recognize_pdf(
                 assert isinstance(result, ObservationSet)
                 _check(result, digest, pages, ref, profile_sha)
                 _check_shape(result, profile)
+                if compare and any(STOPPED in o.review for o in result.observations):
+                    raise IsolationError("WORKER_PROTOCOL")
                 if engine is not None:
                     _check_ocr(result, engine, profile)
                 return result.observations
@@ -251,6 +262,9 @@ def recognize_pdf(
                     raise
                 if len(pages) > 1:
                     return tuple(o for page in pages for o in execute((page,)))
+                if compare:
+                    # The comparison is optional evidence; the page text is not.
+                    return execute(pages, compare=False)
                 from iceshelf_capture.recognition_geometry import incomplete_geometry
 
                 return (
@@ -273,7 +287,10 @@ def recognize_pdf(
                 )
 
         for pages in plan_jobs(
-            pending, profile.dpi, ocr=profile.ocr is not None or profile.geometry is not None
+            pending,
+            profile.dpi,
+            ocr=profile.ocr is not None or profile.geometry is not None,
+            compare=comparing,
         ):
             found = execute(pages)
             for page in pages:

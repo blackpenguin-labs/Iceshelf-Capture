@@ -65,17 +65,41 @@ def recognize(request: WorkerRequest) -> ObservationSet:
             image, geometry = render_page(
                 document, number, profile.dpi, budget, boxes=boxes[number]
             )
-            upright, correction = image, 0
-            if rules:
-                from iceshelf_capture.native_geometry import observe
+            upright, correction, selection, readings = image, 0, None, {}
+            if engine is not None:
+                from iceshelf_capture.native_ocr import read_page, select_page
 
-                found, upright, correction = observe(image, geometry, context, osd, layout)
+                selection = select_page(document, geometry, context)
+            if rules:
+                from iceshelf_capture.native_geometry import observe, turn_upright
+
+                def read(degrees, image=image, dpi=geometry.dpi, readings=readings):
+                    readings[degrees] = engine.read(turn_upright(image, degrees), dpi)
+                    return readings[degrees]
+
+                # Only a page that OCR reads anyway is compared; the winning reading is kept.
+                due = rules.ocr_comparison is not None and selection.selected
+                found, upright, correction = observe(
+                    image,
+                    geometry,
+                    context,
+                    osd,
+                    layout,
+                    read=read if due and request.compare_orientation else None,
+                    stopped=due and not request.compare_orientation,
+                )
                 observations.extend(found)
             if engine is not None:
-                from iceshelf_capture.native_ocr import read_page
-
                 observations.extend(
-                    read_page(document, upright, geometry, context, engine, orientation=correction)
+                    read_page(
+                        selection,
+                        upright,
+                        geometry,
+                        context,
+                        engine,
+                        orientation=correction,
+                        read=readings.get(correction),
+                    )
                 )
             if profile.codes is not None:
                 observations.extend(native_codes.detect_codes(image, geometry, context))

@@ -111,6 +111,9 @@ class WorkerRequest(Record):
     profile: RecognitionProfile | None = None
     # 1-based pages for one recognition job; the parent splits large inputs into jobs.
     pages: tuple[Annotated[int, Field(gt=0, le=1000)], ...] = Field(default=(), max_length=1000)
+    # recognize only: decide uncertain orientations by OCR. The parent leaves it out when a
+    # page did not finish within the worker limits (#85).
+    compare_orientation: bool = False
     # textlayer-plan/4 outputs carry per-page deskew provenance; /1-/3 outputs do not.
     layer_output: LayerOutput | LayerOutputV4 | None = None
     font_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None
@@ -255,6 +258,12 @@ class WorkerRequest(Record):
                 raise ValueError("Ink measurement requires ascending unique pages and no profile.")
         elif self.profile is not None or self.pages:
             raise ValueError("Unexpected recognition fields.")
+        if self.compare_orientation and (
+            self.operation != "recognize"
+            or self.profile.geometry is None
+            or self.profile.geometry.ocr_comparison is None
+        ):
+            raise ValueError("The profile does not ask for an orientation comparison.")
         if self.ocr_languages and (
             self.operation != "readiness" or len(set(self.ocr_languages)) != len(self.ocr_languages)
         ):

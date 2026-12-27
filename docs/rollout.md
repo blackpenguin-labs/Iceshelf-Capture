@@ -71,11 +71,12 @@ adapter change, but its lockfile must satisfy the new floors. What a host can no
 - **Accepted input:** some odd catalog entries, for example a `/Names` entry that is a stream, no
   longer end the inspection in `WORKER_CRASH`.
 - **Resume** (#56): `apply --resume` refuses every run that `status` reports as `blocked` and does
-  not change its directory. The code is `RUN_BLOCKED` unless an earlier check refuses the request
+  not change its directory. The code is `RUN_BLOCKED` unless another check refuses the request
   first, for example `RESUME_MISMATCH` for a run with another identity.
 - **Runs that `0.2.0a3` started and did not finish:** as after every version change, `0.2.0a4`
-  refuses to resume them with `RESUME_MISMATCH`, also when `status` reports `resumable`. Finish
-  them with the old wheel, or start a new run in a new directory.
+  does not resume them, also when `status` reports `resumable`. The code is `RESUME_MISMATCH`
+  unless another check refuses the request first. Finish them with the old wheel, or start a
+  new run in a new directory.
 - **Resource limits** (#57): under strict isolation a worker that `SIGXCPU` (CPU time) or `SIGXFSZ`
   (file size) stops is `RESOURCE_LIMIT` instead of `WORKER_CRASH`, as in `limits-only`. A worker
   that ends with `SIGKILL` stays a `WORKER_CRASH`.

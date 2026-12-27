@@ -101,6 +101,29 @@ def test_an_interrupted_scan_is_never_repeated_after_the_entry_is_cleared(setup)
     assert (published["outcome"], published["code"]) == ("failed", "interrupted")
 
 
+def test_an_entry_cleared_right_after_recovery_does_not_start_the_request(setup, monkeypatch):
+    def die():
+        raise Crash
+
+    setup.behaviour = die
+    with pytest.raises(Crash):
+        setup.run()
+    os.symlink("/nonexistent", setup.result)
+    recover = escl_queue.Queue.recover_markers
+
+    def recover_then_clear(queue):
+        recover(queue)
+        if setup.result.is_symlink():
+            os.unlink(setup.result)  # the operator is faster than the rest of the pass
+
+    monkeypatch.setattr(escl_queue.Queue, "recover_markers", recover_then_clear)
+    setup.run()
+    assert setup.markers() == [f"{setup.request_id}.json"]
+    setup.run()
+    assert setup.scans == 1
+    assert json.loads(setup.result.read_text())["code"] == "interrupted"
+
+
 def test_a_result_name_taken_during_the_scan_does_not_lose_the_answer(setup):
     def finish_with_blocker():
         os.symlink("/nonexistent", setup.result)

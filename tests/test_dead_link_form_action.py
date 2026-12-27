@@ -73,5 +73,7 @@ def test_excluding_the_target_page_of_a_goto_hide_link_completes_with_dead_links
     assert any(item["feature"] == "dead_links" for item in report["removed"])
 
 
-def test_a_forty_step_goto_chain_survives_a_plain_reorder(tmp_path):
-    _apply(tmp_path, "reorder", _long_chain)
+def test_a_forty_step_goto_chain_is_recorded_as_a_dead_link_in_a_plain_reorder(tmp_path):
+    report = _apply(tmp_path, "reorder", _long_chain)
+    dead = [item for item in report["removed"] if item["feature"] == "dead_links"]
+    assert [item["output_pages"] for item in dead] == [[3]]  # source page 1, now the last page

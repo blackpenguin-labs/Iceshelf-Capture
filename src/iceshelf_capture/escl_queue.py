@@ -238,6 +238,10 @@ class Queue:
                 # published, so the request waits (never runs) until an operator clears it.
                 self.warn_blocked(name)
                 continue
+            if _exists(self.markers, name):
+                # The scan started before and its answer was blocked when recovery looked. Only
+                # recovery may answer it, on the next pass; it is never scanned again.
+                continue
             loaded = self.load(request_fd, name)
             if isinstance(loaded, ScanRequest):
                 valid.append((loaded, name))

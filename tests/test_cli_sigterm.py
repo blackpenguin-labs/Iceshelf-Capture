@@ -13,8 +13,10 @@ import typer
 from PIL import Image
 from typer.testing import CliRunner
 
+from corpus.testpack import SEPARATOR_VALUE
 from iceshelf_capture import cli
 from iceshelf_capture.models_recognition import CodeRules, RecognitionProfile
+from tests.test_proposals import observations, pdf
 
 COMMAND = [sys.executable, "-c", "from iceshelf_capture.cli import app; app()"]
 
@@ -86,3 +88,34 @@ def test_the_handler_is_installed_only_while_a_command_runs():
     finally:
         signal.signal(signal.SIGTERM, previous)
     assert seen == [cli._terminate, signal.SIG_IGN]
+
+
+@pytest.mark.parametrize("linked", ["proposal.json", "layout.json"])
+def test_a_stop_signal_between_the_two_proposal_files_never_leaves_half_a_pair(
+    tmp_path, monkeypatch, linked
+):
+    codes = CodeRules(symbologies=("QRCode",), separator_values=(SEPARATOR_VALUE,))
+    profile = RecognitionProfile(name="separators", revision=1, codes=codes)
+    source = pdf(tmp_path, 2)
+    observed = observations(source, profile, [(SEPARATOR_VALUE,), ()])
+    (tmp_path / "observations.json").write_text(observed.model_dump_json())
+    (tmp_path / "profile.json").write_text(profile.model_dump_json())
+    link = os.link
+
+    def link_then_stop(temporary, path, **options):
+        link(temporary, path, **options)
+        if Path(path).name == linked:
+            os.kill(os.getpid(), signal.SIGTERM)
+
+    monkeypatch.setattr(os, "link", link_then_stop)
+    arguments = ["--observations", "observations.json", "--profile", "profile.json"]
+    outputs = ["--output", "proposal.json", "--layout", "layout.json"]
+    monkeypatch.chdir(tmp_path)
+    before = set(tmp_path.iterdir())
+    result = CliRunner().invoke(cli.app, ["propose", str(source), *arguments, *outputs])
+    assert result.exit_code == 143, result.output
+    assert {path.name for path in set(tmp_path.iterdir()) - before} in (
+        set(),
+        {"proposal.json", "layout.json"},
+    )
+    assert signal.SIGTERM not in signal.pthread_sigmask(signal.SIG_BLOCK, ())

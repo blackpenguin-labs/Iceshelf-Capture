@@ -386,6 +386,7 @@ class Client:
         removes that job.
         """
         sent = threading.Event()
+        job = None
         try:
             with self.request("POST", "/eSCL/ScanJobs", settings, sent=sent) as response:
                 if response.status != 201:
@@ -394,11 +395,14 @@ class Client:
                 location = response.getheader("Location")
                 if not location:
                     raise ProtocolError("ScanJobs omitted Location.")
-                return self.job_path(location)
+                job = self.job_path(location)
         except ProtocolError as error:
+            if job is not None:
+                return job  # the answer was complete when the deadline ended: the job is known
             if sent.is_set():
                 raise ProtocolError(f"{error} {JOB_MAY_REMAIN}") from None
             raise
+        return job
 
     def delete(self, job: str) -> None:
         with self.request("DELETE", job) as response:

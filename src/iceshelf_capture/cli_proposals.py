@@ -1,5 +1,8 @@
 """CLI adapter for non-executing, profile/policy-bound document proposals."""
 
+import signal
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated
 
@@ -15,6 +18,16 @@ from iceshelf_capture.models_observation import ObservationSet
 from iceshelf_capture.models_recognition import load_profile
 from iceshelf_capture.proposals import propose
 from iceshelf_capture.publication import write_new_json
+
+
+@contextmanager
+def _stop_signals_deferred() -> Iterator[None]:
+    """Deliver SIGTERM and SIGINT only after the block: both files are published, or neither."""
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT})
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
 
 def _load_boundary(path: Path, model):
@@ -98,13 +111,14 @@ def register(app: typer.Typer) -> None:
                 raise CaptureError(message)
             if any(p.exists() or p.is_symlink() for p in targets):
                 raise CaptureError(message, code="OUTPUT_EXISTS")
-            write_new_json(output, result.model_dump(mode="json"))
-            if layout is not None and result.layout is not None:
-                try:
-                    write_new_json(layout, result.layout.model_dump(mode="json"))
-                except BaseException:
-                    output.unlink()  # our own new file: never leave half a proposal pair
-                    raise
+            with _stop_signals_deferred():
+                write_new_json(output, result.model_dump(mode="json"))
+                if layout is not None and result.layout is not None:
+                    try:
+                        write_new_json(layout, result.layout.model_dump(mode="json"))
+                    except BaseException:
+                        output.unlink()  # our own new file: never leave half a proposal pair
+                        raise
             return {
                 "proposal": str(output),
                 "status": result.status,

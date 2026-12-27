@@ -913,9 +913,9 @@ The rule is one-sided, because a kept blank page is harmless and a dropped page 
 not. A page is blank only if it has no text layer and no annotation, its background reaches
 `min_background`, its ink share and extent stay within the policy, and recognition found no code
 and no value with a letter or digit. A page whose text recognition is incomplete or carries a
-review reason is kept: missing text is not evidence of a blank page.
-Limits are in `corpus/profiles/blank-policy.json`, explicit
-in the policy with no defaults.
+review reason is kept: missing text is not evidence of a blank page. An unknown orientation or skew
+does not keep a page, because both are measured on text and every blank page reports them so.
+Limits are in `corpus/profiles/blank-policy.json`, explicit in the policy with no defaults.
 
 A blank page is excluded without touching the state around it: it does not end the document, the
 separator state and pending evidence carry across it, and a model's decision on it is ignored. A

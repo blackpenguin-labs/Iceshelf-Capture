@@ -6,6 +6,7 @@ annotations led to the wrong page.
 """
 
 import pikepdf
+import pytest
 from pikepdf import Array, Dictionary, Name, String
 
 from tests.support_matrix_helpers import identity_pdf, prepare
@@ -108,3 +109,49 @@ def test_a_copied_reply_refers_to_the_copied_note(tmp_path):
             note, reply = page.obj.Annots
             assert reply.IRT.objgen == note.objgen
         assert pdf.pages[3].obj.Annots[0].P.objgen == pdf.pages[3].obj.objgen
+
+
+@pytest.mark.parametrize("operation", ["reorder", "copy"])
+def test_two_source_pages_that_list_one_annotation_own_it_separately(tmp_path, operation):
+    def shared_note(pdf):
+        note = pdf.make_indirect(
+            Dictionary(
+                Type=Name.Annot, Subtype=Name.Text, Rect=Array([50, 50, 60, 60]),
+                Contents=String("note"), P=pdf.pages[1].obj,
+            )
+        )  # fmt: skip
+        for page in pdf.pages:
+            page.obj.Annots = Array([note])
+
+    source = identity_pdf(tmp_path / "in.pdf", change=shared_note)
+    prepared = prepare(operation, [source])
+    prepared.apply(tmp_path / "out")
+    with pikepdf.open(tmp_path / "out" / prepared.files[0]) as pdf:
+        notes = [page.obj.Annots[0] for page in pdf.pages]
+        assert len({note.objgen for note in notes}) == len(pdf.pages) >= 3
+        assert [note.P.objgen for note in notes] == [page.obj.objgen for page in pdf.pages]
+        assert {str(note.Contents) for note in notes} == {"note"}
+
+
+def test_a_popup_listed_only_on_the_second_page_refers_to_the_note_of_that_page(tmp_path):
+    def shared_note_with_popup(pdf):
+        note = pdf.make_indirect(
+            Dictionary(Type=Name.Annot, Subtype=Name.Text, Rect=Array([50, 50, 60, 60]))
+        )
+        popup = pdf.make_indirect(
+            Dictionary(
+                Type=Name.Annot, Subtype=Name.Popup, Rect=Array([60, 60, 90, 90]), Parent=note
+            )
+        )
+        note.Popup = popup
+        pdf.pages[0].obj.Annots = Array([note])
+        pdf.pages[1].obj.Annots = Array([note, popup])
+
+    source = identity_pdf(tmp_path / "in.pdf", change=shared_note_with_popup)
+    prepared = prepare("copy", [source])
+    prepared.apply(tmp_path / "out")
+    with pikepdf.open(tmp_path / "out" / prepared.files[0]) as pdf:
+        first, (note, popup) = pdf.pages[0].obj.Annots[0], pdf.pages[1].obj.Annots
+        assert first.objgen != note.objgen
+        assert popup.Parent.objgen == note.objgen
+        assert note.Popup.objgen == popup.objgen

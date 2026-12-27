@@ -38,7 +38,7 @@ def compose_pages(derivative, pdfs, mappings, output_file, deskewed=frozenset())
         targets.setdefault((input_index, number), page.obj)
     removed = {}
     untagged = set()
-    seen = set()
+    seen, owners = set(), {}
     for output_number, (input_index, number, _) in enumerate(mappings, 1):
         source = pdfs[input_index].pages[number - 1]
         page = derivative.pages[output_number - 1]
@@ -70,9 +70,9 @@ def compose_pages(derivative, pdfs, mappings, output_file, deskewed=frozenset())
                 for dest, n in zip(copied, source_targets, strict=True):
                     dest[0] = targets[input_index, n]
             kept.append(annotation)
-        if (input_index, number) in seen:
-            kept = _own_annotations(derivative, page.obj, kept)
+        repeated = (input_index, number) in seen
         seen.add((input_index, number))
+        kept = _own_annotations(derivative, page.obj, kept, owners, repeated)
         if "/Annots" in page.obj:
             page.obj["/Annots"] = pikepdf.Array(kept)
     lost = _compose_outline(derivative, pdfs, resolvers, mappings)
@@ -104,29 +104,38 @@ def compose_pages(derivative, pdfs, mappings, output_file, deskewed=frozenset())
     )
 
 
-def _own_annotations(derivative, page, annotations):
-    """Copies for a repeated page, so that no annotation belongs to two occurrences.
+def _own_annotations(derivative, page, annotations, owners, repeated):
+    """Copy what an earlier page of the output already lists: no annotation has two pages.
 
     qpdf copies a repeated page shallowly: its /Annots lists the objects of the first
-    occurrence. Each copy names its own page in /P, and a note, its popup, and its replies
-    refer to the copies of each other. Widgets stay as they are; a page with form fields is
-    never repeated.
+    occurrence. Two source pages may also list one object. Each copy names its own page in
+    /P, and a note, its popup, and its replies refer to the copies of each other. Widgets stay
+    as they are; a page with form fields is never repeated.
+
+    owners maps each listed object to the first page that lists it.
     """
     copies, owned = {}, []
     for annotation in annotations:
+        identity = annotation.objgen
         if annotation.get("/Subtype") == pikepdf.Name.Widget:
             owned.append(annotation)
             continue
+        owner = page if identity == (0, 0) else owners.setdefault(identity, page)
+        if not repeated and owner.objgen == page.objgen:
+            owned.append(annotation)
+            continue
+        if "/P" in annotation and owner.objgen != page.objgen:
+            annotation["/P"] = owner
         copy = derivative.make_indirect(pikepdf.Dictionary(annotation))
         copy["/P"] = page
-        if annotation.objgen != (0, 0):
-            copies[annotation.objgen] = copy
+        if identity != (0, 0):
+            copies[identity] = copy
         owned.append(copy)
-    for copy in copies.values():
+    for annotation in owned if copies else ():
         for key in ("/Popup", "/Parent", "/IRT"):
-            target = copies.get(getattr(copy.get(key), "objgen", None))
+            target = copies.get(getattr(annotation.get(key), "objgen", None))
             if target is not None:
-                copy[key] = target
+                annotation[key] = target
     return owned
 
 

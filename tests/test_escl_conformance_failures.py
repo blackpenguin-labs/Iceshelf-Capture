@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from iceshelf_capture import limits
-from iceshelf_capture.escl_protocol import JOB_MAY_REMAIN
+from iceshelf_capture.escl_protocol import JOB_MAY_REMAIN, Client
 from iceshelf_capture.escl_pull import escl_pull, escl_pull_report, report_exit_code
 from tests import escl_sim
 from tests.escl_queue_helpers import Layout, submit, write_config
@@ -336,6 +336,24 @@ def test_a_create_timeout_says_that_the_job_may_remain(
         assert report.error is not None and report.error.endswith(JOB_MAY_REMAIN)
         assert "DELETE" not in [r.method for r in sim.requests]
     assert not list(roots[0].iterdir())
+
+
+def test_a_deadline_that_ends_with_the_create_answer_still_deletes_the_job(
+    roots: tuple[Path, Path], tls_material, monkeypatch
+) -> None:
+    validate = Client.job_path
+
+    def validate_slowly(client, location: str) -> str:
+        job = validate(client, location)
+        monkeypatch.setattr(Client, "job_path", validate)
+        time.sleep(0.6)  # the deadline of the POST ends while its answer is being read
+        return job
+
+    monkeypatch.setattr(Client, "job_path", validate_slowly)
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+        report = pull(sim, roots, timeout=0.5)
+        assert "DELETE" in [r.method for r in sim.requests]
+        assert JOB_MAY_REMAIN not in (report.error or "")
 
 
 def test_a_refused_create_leaves_no_job_to_mention(roots: tuple[Path, Path], tls_material) -> None:

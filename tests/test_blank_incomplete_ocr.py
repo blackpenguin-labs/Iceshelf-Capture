@@ -15,21 +15,28 @@ from iceshelf_capture.models_observation import (
     ProfileRef,
     TextSource,
 )
-from iceshelf_capture.models_recognition import OCRRules, RecognitionProfile, profile_digest
+from iceshelf_capture.models_recognition import (
+    GeometryRules,
+    OCRRules,
+    RecognitionProfile,
+    profile_digest,
+)
 from iceshelf_capture.proposals import propose
 from iceshelf_capture.publication import sha256
 
 ENGINE = Engine(name="tesseract", version="5")
 
 
-def _case(tmp_path, status, review):
+def _case(tmp_path, status, review, *, geometry=None, unknown_orientation=()):
     path = tmp_path / "input.pdf"
     with pikepdf.Pdf.new() as document:
         for _ in range(2):
             document.add_blank_page(page_size=(200, 300))
         document.save(path)
     digest = sha256(path.read_bytes())
-    profile = RecognitionProfile(name="ocr", revision=1, ocr=OCRRules(languages=("deu",)))
+    profile = RecognitionProfile(
+        name="ocr", revision=1, ocr=OCRRules(languages=("deu",)), geometry=geometry
+    )
     ref = ProfileRef(name=profile.name, revision=profile.revision)
 
     def source(page, text_source, review=()):
@@ -78,6 +85,17 @@ def _case(tmp_path, status, review):
                 value="Rechnung 4711",
                 confidence=0.95,
                 location=((1.0, 1.0), (2.0, 1.0), (2.0, 2.0), (1.0, 2.0)),
+            ),
+            *(
+                Observation(
+                    kind="orientation",
+                    source_page_id=f"sha256:{digest}:page:{page}",
+                    source_sha256=digest,
+                    profile=ref,
+                    engine=ENGINE,
+                    review=("Orientation unknown or below minimum OSD confidence",),
+                )
+                for page in unknown_orientation
             ),
             source(2, second, review),
         ),
@@ -128,3 +146,12 @@ def test_a_page_whose_ocr_did_not_finish_is_not_excluded_as_blank(tmp_path):
 def test_a_page_whose_ocr_reported_a_doubt_is_not_excluded_as_blank(tmp_path):
     result = _case(tmp_path, "complete", ("OCR line bound exceeded",))
     assert [a for a in result.actions if a.operation == "exclude"] == []
+
+
+def test_an_unknown_orientation_alone_does_not_keep_a_blank_page(tmp_path):
+    """Orientation detection needs text, so every truly blank page reports it as unknown."""
+    geometry = GeometryRules(orientation=True, skew=False)
+    result = _case(tmp_path, "complete", (), geometry=geometry, unknown_orientation=(2,))
+    assert [a.source_page_id for a in result.actions if a.operation == "exclude"] == [
+        "input-1:page:2"
+    ]

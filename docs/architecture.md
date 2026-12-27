@@ -872,17 +872,15 @@ reading becomes the page text without another pass, skew is measured, and `propo
 `rotate` action with this evidence. An undecided page behaves as without the option:
 `uncertain_orientation`, no turn. The raw OSD fields keep their measured values in every case.
 
-The orientation observation records the rule, the measurements of every reading, and the
-decision in `orientation_comparison`. The parent process recomputes the decision from the
-measurements and the profile, and rejects a comparison that is missing where it was due,
-present where OSD was certain, or that does not match the applied turn. It also measures the
-reading of the applied turn again from the page's OCR lines: their text, confidences, and corners
-on the upright raster must give exactly the stored numbers. The other readings leave no lines
-behind, so their numbers are the worker's word. These checks hold for worker answers, for cached
-results, and again when `propose` or a text-layer plan takes up stored observations of a profile
-with this section. A successful
-worker answer never calls a page incomplete, and it holds a comparison only if the request allowed
-one.
+The orientation observation records the rule, the measurements of every reading, and the decision in
+`orientation_comparison`. The parent process recomputes the decision from the measurements and the
+profile, and rejects a comparison that is missing where it was due, present where OSD was certain,
+or that does not match the applied turn. It also measures the reading of the applied turn again from
+the page's OCR lines: their text, confidences, and corners on the upright raster must give exactly
+the stored numbers. The other readings leave no lines behind, so their numbers are the worker's
+word. These checks hold for worker answers, for cached results, and again when `propose` or a
+text-layer plan takes up stored observations of a profile with this section. A successful worker
+answer never calls a page incomplete, and it holds a comparison only if the request allowed one.
 
 A page is read up to three times, so a job of such a profile holds one page instead of two. If it
 exceeds its time or memory limit, the parent reads the page once more without the comparison. If
@@ -891,8 +889,9 @@ kept. Where a comparison would have been due, the orientation then stays uncerta
 text `OCR comparison stopped at the worker limits`, and the result is not cached; a page with a
 certain OSD result or without OCR is complete and cached as usual.
 
-Measured on synthetic pages at 300 dpi (Tesseract 5.3.4): a receipt or letter takes 0.3 to 1.2 seconds longer; a page full of 7-point text takes 13 seconds instead of 7, and
-19 seconds when it lies sideways.
+Measured on synthetic pages at 300 dpi (Tesseract 5.3.4): a receipt or letter takes 0.3 to 1.2
+seconds longer; a page full of 7-point text takes 13 seconds instead of 7, and 19 seconds when it
+lies sideways.
 
 The limits come from a synthetic calibration with 24 page kinds, upright and upside down. Pages
 with readable text differ by 0.26 to 0.96, most of them by far more than the limit; pages that

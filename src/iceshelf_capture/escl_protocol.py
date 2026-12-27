@@ -47,6 +47,10 @@ class ProtocolError(CaptureError):
     """Transport, pin, or protocol evidence could not be established."""
 
 
+class DeadlineExceeded(ProtocolError):
+    """The deadline ended while the caller was done with a complete response."""
+
+
 JOB_MAY_REMAIN = "The scan job may remain on the device."
 # The stop signals of escl-pull and escl-queue (cli_escl.py).
 STOP_SIGNALS = frozenset({signal.SIGINT, signal.SIGTERM})
@@ -356,7 +360,7 @@ class Client:
                 entered = True
                 yield _Body(response)
                 if expired.is_set():
-                    raise ProtocolError("HTTPS request deadline exceeded.")
+                    raise DeadlineExceeded("HTTPS request deadline exceeded.")
                 return
             except (OSError, http.client.HTTPException) as exc:
                 if entered:
@@ -396,9 +400,14 @@ class Client:
                 if not location:
                     raise ProtocolError("ScanJobs omitted Location.")
                 job = self.job_path(location)
+        except DeadlineExceeded:
+            if job is None:
+                raise
+            # The answer was complete when the deadline ended: the job is known and usable.
         except ProtocolError as error:
-            if job is not None:
-                return job  # the answer was complete when the deadline ended: the job is known
+            if job is not None:  # a stop signal: the caller never learns of the job
+                self.delete(job)
+                raise
             if sent.is_set():
                 raise ProtocolError(f"{error} {JOB_MAY_REMAIN}") from None
             raise

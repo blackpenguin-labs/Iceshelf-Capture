@@ -107,12 +107,23 @@ class Queue:
                 mode=0o640,
             )
         except FileExistsError:
-            if _exists(self.results, name):
+            if self.answered(name):
                 return True
             self.warn_blocked(name)
             return False
         _fsync_dir(self.results)
         self.on_result(result)
+        return True
+
+    def answered(self, name: str) -> bool:
+        """True when a result file holds the name, durably.
+
+        An earlier process may have died between the link and the directory sync. Without the
+        sync a power loss could take the result after the marker or the request was removed.
+        """
+        if not _exists(self.results, name):
+            return False
+        _fsync_dir(self.results)
         return True
 
     def warn_blocked(self, name: str) -> None:
@@ -151,7 +162,7 @@ class Queue:
             stem = name.removesuffix(".json")
             if name.startswith(".") or stem == name or not SAFE_ID.fullmatch(stem):
                 continue
-            if not _exists(self.results, name):
+            if not self.answered(name):
                 try:
                     device = json.loads(read_bounded(self.markers / name)).get("device")
                 except (CaptureError, ValueError, AttributeError):
@@ -230,7 +241,7 @@ class Queue:
         for name in self.pending(request_fd):
             stem = name.removesuffix(".json")
             entry = _entry(self.results, name)
-            if entry == "result":
+            if entry == "result" and self.answered(name):
                 self.archive(request_fd, name)  # result is the commit point: never re-run
                 continue
             if entry == "blocked":

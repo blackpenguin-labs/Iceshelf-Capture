@@ -155,3 +155,38 @@ def test_a_popup_listed_only_on_the_second_page_refers_to_the_note_of_that_page(
         assert first.objgen != note.objgen
         assert popup.Parent.objgen == note.objgen
         assert note.Popup.objgen == popup.objgen
+        # The note of page 1 and its copy open a popup of their own that leads back to them.
+        repeated = pdf.pages[3].obj.Annots[0]
+        for own in (first, repeated):
+            assert own.Popup.Parent.objgen == own.objgen
+        assert len({n.Popup.objgen for n in (first, note, repeated)}) == 3
+        for page in (pdf.pages[0], pdf.pages[1], pdf.pages[3]):
+            own, popup = page.obj.Annots
+            assert (own.Popup.objgen, popup.Parent.objgen) == (popup.objgen, own.objgen)
+            assert popup.get("/P", page.obj).objgen == page.obj.objgen
+    # Every reference leads to a listed annotation again, so the output can be planned itself.
+    prepare("copy", [tmp_path / "out" / prepared.files[0]])
+
+
+def test_a_popup_on_another_page_than_its_only_note_stays_as_it_is(tmp_path):
+    def split_pair(pdf):
+        note = pdf.make_indirect(
+            Dictionary(Type=Name.Annot, Subtype=Name.Text, Rect=Array([50, 50, 60, 60]))
+        )
+        note.Popup = pdf.make_indirect(
+            Dictionary(
+                Type=Name.Annot, Subtype=Name.Popup, Rect=Array([60, 60, 90, 90]), Parent=note
+            )
+        )
+        pdf.pages[0].obj.Annots = Array([note])
+        pdf.pages[1].obj.Annots = Array([note.Popup])
+
+    source = identity_pdf(tmp_path / "in.pdf", change=split_pair)
+    prepared = prepare("reorder", [source])
+    prepared.apply(tmp_path / "out")
+    with pikepdf.open(tmp_path / "out" / prepared.files[0]) as pdf:
+        listed = [a for page in pdf.pages for a in page.obj.get("/Annots", ())]
+        (note,) = [a for a in listed if a.Subtype == Name.Text]
+        (popup,) = [a for a in listed if a.Subtype == Name.Popup]
+        assert note.Popup.objgen == popup.objgen
+        assert popup.Parent.objgen == note.objgen

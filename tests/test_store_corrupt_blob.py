@@ -11,6 +11,7 @@ import re
 import pytest
 from PIL import Image, ImageDraw
 
+from iceshelf_capture import artifact_store
 from iceshelf_capture.artifact_store import ArtifactStore
 from iceshelf_capture.errors import CaptureError
 from iceshelf_capture.models_recognition import OCRRules, RecognitionProfile
@@ -61,6 +62,20 @@ def test_recognition_still_returns_its_result_after_a_blob_was_damaged(tmp_path)
             f"store-backed recognition failed after one blob was damaged: {error.code}: {error}"
         )
     assert again.model_dump_json() == reference.model_dump_json()
+
+
+def test_recognition_still_returns_its_result_after_a_blob_outgrew_the_limit(tmp_path, monkeypatch):
+    source, profile = _fixture(tmp_path)
+    store = tmp_path / "store"
+    reference = recognize_pdf(source, profile, store=store)
+    blobs = [p for p in ArtifactStore(store).path.iterdir() if BLOB_NAME.fullmatch(p.name)]
+    limit = max(blob.stat().st_size for blob in blobs)
+    monkeypatch.setattr(artifact_store, "MAX_BLOB_BYTES", limit)
+    for blob in blobs:
+        blob.write_bytes(blob.read_bytes().ljust(limit + 1))
+    again = recognize_pdf(source, profile, store=store)
+    assert again.model_dump_json() == reference.model_dump_json()
+    assert sorted(ArtifactStore(store).inspect()[1]) == sorted(blob.name for blob in blobs)
 
 
 def test_a_removed_damaged_blob_is_cached_again(tmp_path):

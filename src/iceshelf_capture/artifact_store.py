@@ -44,8 +44,12 @@ def _read(path: Path, limit: int, *, too_large: ErrorCode = "REJECTED") -> bytes
             raise CaptureError("Artifact must be a regular file.")
         data = stream.read(limit + 1)
     if len(data) > limit:
-        raise CaptureError(f"Artifact exceeds the {limit} byte limit.", code=too_large)
+        raise OversizedArtifact(f"Artifact exceeds the {limit} byte limit.", code=too_large)
     return data
+
+
+class OversizedArtifact(CaptureError):
+    """A stored file that is larger than the store ever writes it."""
 
 
 class DamagedArtifact(CaptureError):
@@ -112,6 +116,9 @@ class ArtifactStore:
             data = _read(self.path / sha256, MAX_BLOB_BYTES)
         except FileNotFoundError:
             return None
+        except OversizedArtifact as error:
+            # put() refuses such a size, so these are not the bytes the name stands for.
+            raise DamagedArtifact(str(error)) from None
         except PermissionError:
             raise
         except OSError:

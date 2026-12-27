@@ -38,7 +38,7 @@ def compose_pages(derivative, pdfs, mappings, output_file, deskewed=frozenset())
         targets.setdefault((input_index, number), page.obj)
     removed = {}
     untagged = set()
-    seen, owners = set(), {}
+    seen, owners, shared = set(), {}, []
     for output_number, (input_index, number, _) in enumerate(mappings, 1):
         source = pdfs[input_index].pages[number - 1]
         page = derivative.pages[output_number - 1]
@@ -72,9 +72,10 @@ def compose_pages(derivative, pdfs, mappings, output_file, deskewed=frozenset())
             kept.append(annotation)
         repeated = (input_index, number) in seen
         seen.add((input_index, number))
-        kept = _own_annotations(derivative, page.obj, kept, owners, repeated)
+        kept = _own_annotations(derivative, page.obj, kept, owners, shared, repeated)
         if "/Annots" in page.obj:
             page.obj["/Annots"] = pikepdf.Array(kept)
+    _own_popups(derivative, shared)
     lost = _compose_outline(derivative, pdfs, resolvers, mappings)
     write_optional_content(derivative, pdfs, [(i, n) for i, n, _ in mappings])
     forms = write_form(
@@ -104,7 +105,7 @@ def compose_pages(derivative, pdfs, mappings, output_file, deskewed=frozenset())
     )
 
 
-def _own_annotations(derivative, page, annotations, owners, repeated):
+def _own_annotations(derivative, page, annotations, owners, shared, repeated):
     """Copy what an earlier page of the output already lists: no annotation has two pages.
 
     qpdf copies a repeated page shallowly: its /Annots lists the objects of the first
@@ -112,7 +113,8 @@ def _own_annotations(derivative, page, annotations, owners, repeated):
     /P, and a note, its popup, and its replies refer to the copies of each other. Widgets stay
     as they are; a page with form fields is never repeated.
 
-    owners maps each listed object to the first page that lists it.
+    owners maps each listed object to the first page that lists it; shared collects every
+    original that was copied and its copies, each with its page.
     """
     copies, owned = {}, []
     for annotation in annotations:
@@ -130,6 +132,7 @@ def _own_annotations(derivative, page, annotations, owners, repeated):
         copy["/P"] = page
         if identity != (0, 0):
             copies[identity] = copy
+            shared += [(owner, annotation), (page, copy)]
         owned.append(copy)
     for annotation in owned if copies else ():
         for key in ("/Popup", "/Parent", "/IRT"):
@@ -137,6 +140,23 @@ def _own_annotations(derivative, page, annotations, owners, repeated):
             if target is not None:
                 annotation[key] = target
     return owned
+
+
+def _own_popups(derivative, shared):
+    """A note on several pages whose popup only one of them lists: each note gets its popup.
+
+    The popup leads back to one note. Every other note gets a copy on its own page.
+    """
+    taken = set()
+    for page, note in shared:
+        popup = note.get("/Popup")
+        parent = popup.get("/Parent") if isinstance(popup, pikepdf.Dictionary) else None
+        if getattr(parent, "objgen", note.objgen) == note.objgen or note.objgen in taken:
+            continue
+        taken.add(note.objgen)
+        copy = derivative.make_indirect(pikepdf.Dictionary(popup))
+        copy["/P"], copy["/Parent"], note["/Popup"] = page, note, copy
+        page["/Annots"].append(copy)
 
 
 def _compose_outline(derivative, pdfs, resolvers, mappings):

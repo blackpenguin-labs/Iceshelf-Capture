@@ -151,3 +151,56 @@ def test_a_rejected_request_waits_when_its_result_name_is_taken(setup, monkeypat
     os.unlink(setup.result)
     setup.run()
     assert json.loads(setup.result.read_text())["code"] == "request_invalid"
+
+
+def test_a_result_that_was_linked_but_not_synced_is_durable_before_it_counts(setup, monkeypatch):
+    """The process dies between the link and the directory sync: a later power loss could still
+    take the result away, so the restart syncs it before the marker or the request goes."""
+    events = []
+    sync, clear, archive = (
+        escl_queue._fsync_dir,
+        escl_queue.Queue.clear_marker,
+        escl_queue.Queue.archive,
+    )
+
+    def logged_sync(path):
+        if path == setup.dirs["results"]:
+            events.append("results synced")
+            if len(events) == 1:
+                raise Crash
+        sync(path)
+
+    monkeypatch.setattr(escl_queue, "_fsync_dir", logged_sync)
+    with pytest.raises(Crash):
+        setup.run()
+    assert setup.result.is_file() and setup.markers()
+
+    def logged(name, call):
+        def run(*args):
+            events.append(name)
+            return call(*args)
+
+        return run
+
+    monkeypatch.setattr(escl_queue.Queue, "clear_marker", logged("marker cleared", clear))
+    monkeypatch.setattr(escl_queue.Queue, "archive", logged("request archived", archive))
+    events[:] = ["restart"]
+    setup.run()
+    assert setup.scans == 1
+    assert events.index("results synced") < events.index("marker cleared")
+    assert events.index("marker cleared") < events.index("request archived")
+
+
+def test_an_answered_request_without_a_marker_is_archived_after_a_sync(setup, monkeypatch):
+    setup.result.write_text("{}")
+    events = []
+    sync, archive = escl_queue._fsync_dir, escl_queue.Queue.archive
+    monkeypatch.setattr(
+        escl_queue, "_fsync_dir", lambda path: (events.append(path.name), sync(path))[1]
+    )
+    monkeypatch.setattr(
+        escl_queue.Queue, "archive", lambda *args: (events.append("archived"), archive(*args))[1]
+    )
+    setup.run()
+    assert setup.scans == 0
+    assert events.index("results") < events.index("archived")

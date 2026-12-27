@@ -347,8 +347,21 @@ def test_a_proposal_does_not_trust_a_decision_that_the_readings_contradict(
 ):
     from iceshelf_capture.errors import CaptureError
 
-    evidence = OrientationComparison(
+    wrong = OrientationComparison(
         readings=(reading(0), reading(180, 95, 0.3)), orientation_degrees=180
     )
-    with pytest.raises(CaptureError, match="[Oo]rientation evidence"):
-        proposal(tmp_path, separator_profile, osd=(180, 3.0), evidence=evidence)
+    right = OrientationComparison(
+        readings=(reading(0, 95, 0.3), reading(180)), orientation_degrees=180
+    )
+    # A decision against its readings, and a comparison although OSD was certain.
+    for osd, evidence in (((180, 3.0), wrong), ((180, 20.0), right)):
+        with pytest.raises(CaptureError, match="[Oo]rientation evidence"):
+            proposal(tmp_path, separator_profile, osd=osd, evidence=evidence)
+
+
+def test_a_decided_turn_under_review_still_blocks(tmp_path, separator_profile):
+    evidence = OrientationComparison(
+        readings=(reading(0, 95, 0.3), reading(180)), orientation_degrees=180
+    )
+    result = proposal(tmp_path, separator_profile, osd=(180, 3.0), evidence=evidence, review=REVIEW)
+    assert result.layout is None and not rotations(result)

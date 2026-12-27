@@ -220,6 +220,18 @@ class Run:
         )
 
 
+@contextmanager
+def _unreadable_blocks():
+    """Status reports a run it may not read as blocked, so resume refuses it the same way."""
+    try:
+        yield
+    except OSError:
+        raise CaptureError(
+            "Resume blocked: the control directory cannot be read.", code="RUN_BLOCKED"
+        ) from None
+
+
+@_unreadable_blocks()
 def _refuse_blocked(output_dir: Path) -> None:
     """Read-only: refuse a finished run and the control entries that block it for status."""
     state = read_journal(output_dir)
@@ -231,10 +243,6 @@ def _refuse_blocked(output_dir: Path) -> None:
     except CaptureError:
         raise CaptureError(
             "Resume blocked: the artifact index is invalid.", code="RUN_BLOCKED"
-        ) from None
-    except OSError:
-        raise CaptureError(
-            "Resume blocked: the control directory cannot be read.", code="RUN_BLOCKED"
         ) from None
     if unexpected:
         raise CaptureError(
@@ -254,7 +262,9 @@ def resume_lock(output_dir: Path, resume: bool):
     if not output_dir.is_dir() or control.is_symlink() or not control.is_dir():
         raise CaptureError("Resume blocked: the run journal is missing.", code="RUN_BLOCKED")
     # Do not create control files for a missing journal.
-    if not (control / "journal.jsonl").is_file():
+    with _unreadable_blocks():
+        journal_exists = (control / "journal.jsonl").is_file()
+    if not journal_exists:
         raise CaptureError("Resume blocked: the run journal is missing.", code="RUN_BLOCKED")
     # Taking the lock creates a missing lock file, which would already change a blocked run. No
     # crash of Apply leaves such a run, so the complete status check decides here.

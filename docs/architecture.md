@@ -510,7 +510,7 @@ because taking the lock would create the file. `apply_plan(..., resume=True)`, `
 still rejected. Resume preflight rejects missing/invalid journals,
 completion evidence, changed schema/digest/ordered sources, engine/isolation/limits mismatch,
 missing/changed published files, unexplained output files, and the entries inside `.spcap/` that
-block a run for `status`: an unknown entry or blob, a blob that cannot be read, a symlink, an
+block a run for `status`: an unknown entry or blob, a journal or blob without read permission, a symlink, an
 invalid artifact index, or a lock that is not a regular file (#56, `RUN_BLOCKED`). No results, journal entries,
 or leftovers are changed by these blocked cases. `.spcap/` is reserved control state;
 only regular non-symlink `<artifact>.tmp` files for expected artifact names are allowed leftovers.

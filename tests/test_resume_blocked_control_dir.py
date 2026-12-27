@@ -4,6 +4,7 @@ import errno
 import os
 import shutil
 import signal
+from pathlib import Path
 
 import pytest
 from resume_helpers import cli, setup_run
@@ -174,6 +175,25 @@ def test_an_unreadable_artifact_blob_blocks_resume_like_status(interrupted, run,
     assert run_status(run).reason == "io_error"
     before = _listing(run)
     assert _resume(*interrupted[:2], run) == "RUN_BLOCKED"
+    assert _listing(run) == before
+
+
+@pytest.mark.parametrize("locked", (True, False), ids=("lock", "no-lock"))
+def test_an_unreadable_journal_blocks_resume_like_status(interrupted, run, monkeypatch, locked):
+    if not locked:
+        (run / ".spcap" / "lock").unlink()
+    before = _listing(run)
+    journal, real_open = run / ".spcap" / "journal.jsonl", os.open
+
+    def refused(path, *args, **kwargs):
+        if Path(path) == journal:
+            raise PermissionError(errno.EACCES, "refused")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", refused)
+    assert run_status(run).reason == "io_error"
+    assert _resume(*interrupted[:2], run) == "RUN_BLOCKED"
+    monkeypatch.undo()
     assert _listing(run) == before
 
 

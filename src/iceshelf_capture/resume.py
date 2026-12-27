@@ -285,17 +285,19 @@ def resume_lock(output_dir: Path, resume: bool):
 def run_context(output_dir: Path, resume: bool, identity: Started, names: set[str]):
     if not resume:
         output_dir.mkdir(parents=False, exist_ok=False)
-    elif not output_dir.is_dir() or not (output_dir / ".spcap").is_dir():
-        raise CaptureError("Resume blocked: the run journal is missing.", code="RUN_BLOCKED")
     with nullcontext() if resume else writer_lock(output_dir):
-        state = read_journal(output_dir) if resume else None
-        run = Run(output_dir, identity, state)
-        artifacts = names | {"plan.json", "manifest.json", "COMPLETE"}
-        if identity.plan_schema.startswith("plan/"):
-            artifacts.add("features.json")
-        if set(identity.artifacts) != artifacts:
-            raise CaptureError("Run artifact names are inconsistent.")
-        with _unreadable_blocks():
+        with _unreadable_blocks():  # a new run reads nothing here
+            if resume and not (output_dir / ".spcap").is_dir():
+                raise CaptureError(
+                    "Resume blocked: the run journal is missing.", code="RUN_BLOCKED"
+                )
+            state = read_journal(output_dir) if resume else None
+            run = Run(output_dir, identity, state)
+            artifacts = names | {"plan.json", "manifest.json", "COMPLETE"}
+            if identity.plan_schema.startswith("plan/"):
+                artifacts.add("features.json")
+            if set(identity.artifacts) != artifacts:
+                raise CaptureError("Run artifact names are inconsistent.")
             run.check(artifacts)
         if not resume:
             append_record(output_dir, identity)

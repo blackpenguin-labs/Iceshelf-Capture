@@ -14,8 +14,9 @@ from iceshelf_capture.artifact_store import ArtifactKey, ArtifactStore
 from iceshelf_capture.batch_execution import apply_batch_plan
 from iceshelf_capture.errors import CaptureError, IsolationError
 from iceshelf_capture.execution import apply_plan
+from iceshelf_capture.journal import read_journal
 from iceshelf_capture.plan_io import parse_plan
-from iceshelf_capture.resume import Run
+from iceshelf_capture.resume import Run, run_context
 from iceshelf_capture.status import run_status
 from iceshelf_capture.textlayer_execution import apply_textlayer_plan
 
@@ -218,6 +219,25 @@ def test_an_inaccessible_run_blocks_resume_like_status(interrupted, run, monkeyp
         monkeypatch.setattr(os, call, refuse(getattr(os, call)))
     assert run_status(run).state == "blocked"
     assert _resume(*interrupted[:2], run) == "RUN_BLOCKED"
+    monkeypatch.undo()
+    assert _listing(run) == before
+
+
+@pytest.mark.parametrize("call", ("stat", "open", "listdir"))
+def test_access_lost_after_the_first_checks_still_blocks(run, monkeypatch, call):
+    identity, before = read_journal(run).started, _listing(run)
+    names = set(identity.artifacts) - {"plan.json", "manifest.json", "features.json", "COMPLETE"}
+    real = getattr(os, call)
+
+    def refused(path, *args, **kwargs):
+        if isinstance(path, (str, os.PathLike)) and Path(path).is_relative_to(run):
+            raise PermissionError(errno.EACCES, "refused")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, call, refused)
+    with pytest.raises(CaptureError) as error, run_context(run, True, identity, names):
+        pass
+    assert error.value.code == "RUN_BLOCKED"
     monkeypatch.undo()
     assert _listing(run) == before
 

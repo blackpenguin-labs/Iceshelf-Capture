@@ -223,18 +223,21 @@ def test_an_inaccessible_run_blocks_resume_like_status(interrupted, run, monkeyp
     assert _listing(run) == before
 
 
-@pytest.mark.parametrize("call", ("stat", "open", "listdir"))
-def test_access_lost_after_the_first_checks_still_blocks(run, monkeypatch, call):
+@pytest.mark.parametrize("calls", (("stat",), ("open",), ("listdir", "scandir")), ids="-".join)
+def test_access_lost_after_the_first_checks_still_blocks(run, monkeypatch, calls):
     identity, before = read_journal(run).started, _listing(run)
     names = set(identity.artifacts) - {"plan.json", "manifest.json", "features.json", "COMPLETE"}
-    real = getattr(os, call)
 
-    def refused(path, *args, **kwargs):
-        if isinstance(path, (str, os.PathLike)) and Path(path).is_relative_to(run):
-            raise PermissionError(errno.EACCES, "refused")
-        return real(path, *args, **kwargs)
+    def refuse(real):
+        def refused(path, *args, **kwargs):
+            if isinstance(path, (str, os.PathLike)) and Path(path).is_relative_to(run):
+                raise PermissionError(errno.EACCES, "refused")
+            return real(path, *args, **kwargs)
 
-    monkeypatch.setattr(os, call, refused)
+        return refused
+
+    for call in calls:
+        monkeypatch.setattr(os, call, refuse(getattr(os, call)))
     with pytest.raises(CaptureError) as error, run_context(run, True, identity, names):
         pass
     assert error.value.code == "RUN_BLOCKED"

@@ -195,9 +195,15 @@ jobs:
         run: |
           uv venv "$RUNNER_TEMP/capture-wheel" --python 3.12
           uv pip install --python "$RUNNER_TEMP/capture-wheel/bin/python" dist/*.whl
+          wheel=$(echo dist/iceshelf_capture-*.whl)
           mkdir "$RUNNER_TEMP/capture-smoke"
           cd "$RUNNER_TEMP/capture-smoke"
-          "$RUNNER_TEMP/capture-wheel/bin/iceshelf-capture" --version
+          # #71: the version that plans and manifests record is the version of the wheel.
+          expected=${wheel#dist/iceshelf_capture-}
+          expected=${expected%%-*}
+          reported=$("$RUNNER_TEMP/capture-wheel/bin/iceshelf-capture" --version)
+          echo "wheel $expected, command $reported"
+          test "$reported" = "$expected"
           "$RUNNER_TEMP/capture-wheel/bin/iceshelf-capture" --help
           "$RUNNER_TEMP/capture-wheel/bin/python" "$GITHUB_WORKSPACE/examples/make_sample.py" sample.pdf
           "$RUNNER_TEMP/capture-wheel/bin/iceshelf-capture" inspect sample.pdf --json
@@ -316,13 +322,15 @@ jobs:
       - run: uv build --wheel
       - name: Install the wheel with the lowest admitted direct dependencies
         shell: bash
-        # The test tools come from uv.lock. A floor that was never released fails the
+        # The test tools come from uv.lock, except packaging: pytest needs it too, and as a
+        # runtime dependency it has a floor (#68). A floor that was never released fails the
         # installation, and the check fails unless the installed versions equal the floors.
         run: |
           env="$RUNNER_TEMP/capture-floors"
           uv venv "$env" --python 3.12
           "$env/bin/python" scripts/dependency_floors.py > "$RUNNER_TEMP/floors.txt"
-          uv export --locked --only-group dev --no-hashes --output-file "$RUNNER_TEMP/dev.txt"
+          uv export --locked --only-group dev --no-hashes --no-emit-package packaging \
+            --output-file "$RUNNER_TEMP/dev.txt"
           uv pip install --python "$env/bin/python" dist/*.whl \
             -r "$RUNNER_TEMP/floors.txt" -r "$RUNNER_TEMP/dev.txt"
           "$env/bin/python" scripts/dependency_floors.py --check

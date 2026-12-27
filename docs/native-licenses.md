@@ -40,7 +40,7 @@ the host native packages.
 ## Locked runtime Python dependencies
 
 Scope: the runtime dependency closure of `iceshelf-capture` in `uv.lock`, matching
-`uv export --locked --no-dev --no-emit-project` (19 packages: 6 direct, 13 transitive).
+`uv export --locked --no-dev --no-emit-project` (19 packages: 7 direct, 12 transitive).
 The development group (`dev`) and optional extras
 (`mail`) are excluded from this table and documented below. Environment-marker dependencies
 (such as `colorama` for `sys_platform == 'win32'`) are included conservatively so the lock
@@ -60,7 +60,7 @@ does not claim an independent line-by-line audit of every bundled upstream compo
 | `lxml` | `6.1.3` | Transitive (via `pikepdf`) | `BSD-3-Clause` (`License`) | `lxml-6.1.3.dist-info/METADATA`, `licenses/LICENSE.txt`, `licenses/LICENSES.txt`. Platform wheel compiles C extensions (`lxml/*.so`) bundling static native libraries (libxml2 2.14.6, libxslt 1.1.43, libexslt, zlib, iconv) and mixed-license components; wheel notices live in `lxml-6.1.3.dist-info/licenses/LICENSES.txt` (not independently audited component by component). |
 | `markdown-it-py` | `4.2.0` | Transitive (via `typer` -> `rich`) | `MIT` (classifier `License :: OSI Approved :: MIT License`) | `markdown_it_py-4.2.0.dist-info/METADATA` (no `License-Expression` or `License` header), `licenses/LICENSE`, `licenses/LICENSE.markdown-it`. Pure Python. |
 | `mdurl` | `0.1.2` | Transitive (via `typer` -> `rich` -> `markdown-it-py`) | `MIT` (classifier `License :: OSI Approved :: MIT License`) | `mdurl-0.1.2.dist-info/METADATA` (no `License-Expression` or `License` header), `mdurl-0.1.2.dist-info/LICENSE`. Pure Python. |
-| `packaging` | `26.3` | Transitive (via `pikepdf`) | `Apache-2.0 OR BSD-2-Clause` (`License-Expression`) | `packaging-26.3.dist-info/METADATA`, `licenses/LICENSE`, `licenses/LICENSE.APACHE`, `licenses/LICENSE.BSD`. Pure Python. |
+| `packaging` | `26.3` | Direct (also via `pikepdf`) | `Apache-2.0 OR BSD-2-Clause` (`License-Expression`) | `packaging-26.3.dist-info/METADATA`, `licenses/LICENSE`, `licenses/LICENSE.APACHE`, `licenses/LICENSE.BSD`. Pure Python. |
 | `pikepdf` | `10.18.4` | Direct | `MPL-2.0` (`License-Expression`) | `pikepdf-10.18.4.dist-info/METADATA`, `licenses/LICENSE.txt`. Platform wheel bundles native libraries in `pikepdf.libs/` (QPDF 12.4.2 `libqpdf`, `libjpeg`) and data files under `pikepdf/pdfa/`; third-party notices are in `pikepdf-10.18.4.dist-info/licenses/third-party-licenses/` (indexed by `README.md`) and `sboms/auditwheel.cdx.json` (not independently audited component by component). |
 | `pillow` | `13.0.0` | Direct (also via `pikepdf`) | `MIT-CMU` (`License-Expression`) | `pillow-13.0.0.dist-info/METADATA`, `licenses/LICENSE`. Platform wheel bundles compiled native image, font, and codec shared libraries in `pillow.libs/` (18 shared objects on Linux x86-64); bundled library notices are appended in `pillow-13.0.0.dist-info/licenses/LICENSE` and listed in `sboms/pillow-13.0.0.cdx.json` and `sboms/auditwheel.cdx.json` (not independently audited component by component). |
 | `pydantic` | `2.14.4` | Direct (also via `typer`) | `MIT` (`License-Expression`) | `pydantic-2.14.4.dist-info/METADATA`, `licenses/LICENSE`. Pure Python. |

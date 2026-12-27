@@ -44,10 +44,11 @@ def plan_outline(outlines: Sequence[tuple[OutlineEntry, ...] | None], mapping: M
     order of their first appearance; an unreadable outline (None) is skipped here and reported
     as a whole-outline removal by the caller. An entry whose page is not in this output keeps
     only its title when a descendant stays, otherwise it is dropped; repeated pages target
-    their first occurrence. Actions are never planned; a kept entry that had one counts as a
-    loss. When the combined outline would exceed MAX_OUTLINE_ENTRIES, the output gets no
-    outline and every contributing input counts as lost. lost names the inputs that lost,
-    detargeted, or stripped any entry.
+    their first occurrence. Actions are never planned; a kept entry that had one, or whose
+    named target could not be resolved within the bounds, counts as a loss. When the combined
+    outline would exceed MAX_OUTLINE_ENTRIES, the output gets no outline and every
+    contributing input counts as lost. lost names the inputs that lost, detargeted, or
+    stripped any entry.
     """
     first = {}
     order = []
@@ -63,7 +64,12 @@ def plan_outline(outlines: Sequence[tuple[OutlineEntry, ...] | None], mapping: M
         targets = [None if e.target is None else first.get((i, e.target)) for e in source]
         kept, parent = _kept(source, [t is not None for t in targets])
         for k, (entry, target, stays) in enumerate(zip(source, targets, kept, strict=True)):
-            if not stays or entry.action or (target is None and entry.target is not None):
+            if (
+                not stays
+                or entry.action
+                or entry.unresolved
+                or (target is None and entry.target is not None)
+            ):
                 lost.add(i)
             if stays:
                 update = {
@@ -71,6 +77,7 @@ def plan_outline(outlines: Sequence[tuple[OutlineEntry, ...] | None], mapping: M
                     "open": entry.open and parent[k],
                     "view": entry.view if target is not None else (),
                     "action": False,
+                    "unresolved": False,
                 }
                 entries.append(entry.model_copy(update=update))
                 origins.append((i, k))

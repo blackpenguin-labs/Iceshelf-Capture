@@ -7,7 +7,13 @@ import pytest
 
 from iceshelf_capture.errors import CaptureError
 from iceshelf_capture.form_planning import plan_form
-from iceshelf_capture.models_form import FormEvidence, FormField, FormResource, FormWidget
+from iceshelf_capture.models_form import (
+    FormEvidence,
+    FormField,
+    FormResource,
+    FormWidget,
+    LinkAction,
+)
 from iceshelf_capture.native_form import form_evidence
 from tests.form_helpers import blank, key, sample_form
 
@@ -219,3 +225,25 @@ def test_rule_6_unreadable_evidence():
         plan_form([ok, None], [(0, 1), (1, 1)])
     # An input that does not appear in the output is not consulted.
     assert names(plan_form([ok, None], [(0, 1)])) == [key("a")]
+
+
+def test_a_link_action_follows_its_link_and_goes_with_a_dead_one():
+    acting = tuple(LinkAction(page=1, position=k) for k in (0, 1, 2))
+    source, links = form(link_actions=acting), (((3,), (2,), (), (2,)), (), ())
+    both = plan_form([source], [(0, 2), (0, 1)], links=[links])
+    assert both.evidence.link_actions == (
+        LinkAction(page=2, position=0),
+        LinkAction(page=2, position=1),
+    )
+    assert both.form_actions == both.stripped_pages == frozenset()
+    with_form = form(field("a", widget(2)), link_actions=acting[:1])
+    planned = plan_form([with_form], [(0, 2), (0, 1)], links=[links])
+    assert planned.form_actions == planned.stripped_pages == frozenset()  # only the dead link
+    planned = plan_form([with_form], [(0, 1), (0, 2), (0, 3)], links=[links])
+    assert planned.form_actions == {0} and planned.stripped_pages == {1}
+    assert planned.evidence.link_actions == ()
+
+
+def test_link_actions_are_ascending_and_unique():
+    with pytest.raises(ValueError, match="link actions"):
+        form(link_actions=(LinkAction(page=1, position=1), LinkAction(page=1, position=0)))

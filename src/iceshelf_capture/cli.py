@@ -2,6 +2,8 @@
 
 import json
 import re
+import signal
+import threading
 from collections.abc import Callable
 from contextvars import ContextVar
 from enum import StrEnum
@@ -53,8 +55,29 @@ class ErrorFormat(StrEnum):
 _error_format: ContextVar[ErrorFormat] = ContextVar("error_format", default=ErrorFormat.text)
 
 
+def _terminate(number: int, frame: object) -> None:
+    """Leave through the context managers, so that private staging directories are removed."""
+    signal.signal(number, signal.SIG_IGN)  # a second signal must not cut the cleanup short
+    raise SystemExit(128 + number)
+
+
+def _exit_on_sigterm(context: typer.Context) -> None:
+    """Like SIGINT, SIGTERM ends a command only after its cleanup (exit 143).
+
+    Commands with a handler of their own (promote, ingest, mail-receive, escl-*) replace this
+    one while they run. An ignored SIGTERM stays ignored.
+    """
+    if (
+        threading.current_thread() is threading.main_thread()
+        and signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+    ):
+        signal.signal(signal.SIGTERM, _terminate)
+        context.call_on_close(lambda: signal.signal(signal.SIGTERM, signal.SIG_DFL))
+
+
 @app.callback()
 def main(
+    context: typer.Context,
     version: Annotated[
         bool, typer.Option("--version", callback=_version, is_eager=True, help="Show version.")
     ] = False,
@@ -67,6 +90,7 @@ def main(
     ] = ErrorFormat.text,
 ) -> None:
     _error_format.set(error_format)
+    _exit_on_sigterm(context)
 
 
 def _json_errors() -> bool:

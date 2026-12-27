@@ -57,7 +57,10 @@ The provenance manifest records source pages, output mapping, exclusions, applie
 and engine versions.
 
 inspect --json, plan create, and apply emit JSON on stdout. Diagnostics use stderr.
-Exit codes: 0 success, 1 processing error, 2 command-line usage error.
+Exit codes: 0 success, 1 processing error, 2 command-line usage error. `SIGTERM` ends a command
+after it has removed its private staging directory, with exit code 143; the commands that handle the
+signal themselves (`promote`, `ingest`, `mail-receive`, `escl-pull`, `escl-queue`) keep their own
+behavior described below.
 
 ## Errors and isolation
 

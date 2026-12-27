@@ -72,6 +72,9 @@ class OutlineEntry(Record):
     # The item carries an action other than a plain GoTo (URI, JavaScript, Launch, a /Next
     # chain, ...). Outputs never carry one; dropping it from a kept entry is a recorded loss.
     action: bool = False
+    # The item names a destination, but the name tree exceeds a traversal bound, so its target
+    # is unknown. Outputs never carry one; the lost target is a recorded loss.
+    unresolved: bool = False
 
     @model_validator(mode="after")
     def view_needs_target(self) -> "OutlineEntry":

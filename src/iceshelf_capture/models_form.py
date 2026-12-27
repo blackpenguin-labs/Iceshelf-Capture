@@ -58,15 +58,25 @@ class FormResource(Record):
     digest: Digest
 
 
+class LinkAction(Record):
+    page: PageNumber
+    # Position among the Link annotations of this page's /Annots, as in the page_links evidence.
+    position: Annotated[int, Field(ge=0)]
+
+
 class FormEvidence(Record):
     fields: tuple[FormField, ...] = Field(default=(), max_length=MAX_FIELDS)
     need_appearances: bool = False
     resources: tuple[FormResource, ...] = Field(default=(), max_length=MAX_FIELDS)
     # The AcroForm carries a /CO calculation order.
     calculation_order: bool = False
-    # Pages with a ResetForm, SubmitForm, ImportData, or Hide action on a non-widget annotation
-    # or in the page /AA: source pages for a source, output pages for an output.
+    # Pages with a ResetForm, SubmitForm, ImportData, or Hide action in the page /AA or on an
+    # annotation that is neither a widget nor a link: source pages for a source, output pages
+    # for an output.
     page_actions: tuple[PageNumber, ...] = Field(default=(), max_length=5000)
+    # Links with such an action. They are listed one by one because composition removes a link
+    # whose target leaves the output, and its action goes with it.
+    link_actions: tuple[LinkAction, ...] = ()
 
     @model_validator(mode="after")
     def canonical_form(self):
@@ -75,6 +85,9 @@ class FormEvidence(Record):
             raise ValueError("Form resources must have unique sorted keys.")
         if self.page_actions != tuple(sorted(set(self.page_actions))):
             raise ValueError("Form page actions must be ascending, unique page numbers.")
+        links = [(link.page, link.position) for link in self.link_actions]
+        if links != sorted(set(links)):
+            raise ValueError("Form link actions must be ascending and unique.")
         places = [(w.page, w.position) for f in self.fields for w in f.widgets]
         if len(places) > MAX_WIDGETS or len(places) != len(set(places)):
             raise ValueError("Form widgets must occupy unique places within the bound.")

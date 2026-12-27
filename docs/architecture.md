@@ -167,12 +167,15 @@ bounds (1024 entries, depth 32, 256-character titles, cycles, malformed links) i
 and recorded as `outlines`; so is the outline of an output whose merged outline would exceed
 1024 entries (reported as `outline_items` for every contributing input). Outline evidence
 (`InventoryResult.outline`: depth, title, target, open state, the destination view normalized to
-four decimals, and whether the item carries a non-GoTo action) crosses only the worker protocol;
+four decimals, whether the item carries a non-GoTo action, and whether its named destination stayed
+`unresolved` at a bound) crosses only the worker protocol;
 titles are never written to reports. The writer builds every destination by value from that
-evidence and never writes an action; a kept entry whose action was dropped counts as
-`outline_items`. Verification responses carry only `outline_digest`, a sha256 over the evidence,
+evidence and never writes an action; a kept entry whose action was dropped or whose destination is
+`unresolved` counts as `outline_items`.
+Verification responses carry only `outline_digest`, a sha256 over the evidence,
 so a batch of outputs does not grow with titles. Named-destination resolution counts each shared
-`/Names` array once and stops after 16384 pairs; one resolver serves a whole inventory. plan/1 removes a PDF/A
+`/Names` array once and stops after 16384 pairs; a name longer than the indexed key bound is
+undecided, not absent. One resolver serves a whole inventory. plan/1 removes a PDF/A
 claim by deleting Root `/Metadata` and nothing else. Every plan/1–6 run publishes
 `features.json` (`feature-report/5`, with [catalog losses](pdf-support.md#catalog-losses) for each contributing input and output; versions 1–4 stay readable for status) before
 `manifest.json` and `COMPLETE`. A fresh worker
@@ -538,10 +541,14 @@ normal group verification. If all PDFs are published, no transform runs.
 Fresh journal sequences (S = staged, P = published) are:
 
 - plan/1 and plan/2: `started`, S(result.pdf), P(result.pdf), S(plan.json), P(plan.json),
-  S(manifest.json), P(manifest.json), S(COMPLETE), P(COMPLETE), `complete`.
+  S(features.json), P(features.json), S(manifest.json), P(manifest.json), S(COMPLETE),
+  P(COMPLETE), `complete`.
 - plan/3–6: `started`, S(result-1.pdf) … S(result-N.pdf), P(result-1.pdf) … P(result-N.pdf),
-  S(plan.json), P(plan.json), S(manifest.json), P(manifest.json), S(COMPLETE), P(COMPLETE),
-  `complete`.
+  S(plan.json), P(plan.json), S(features.json), P(features.json), S(manifest.json),
+  P(manifest.json), S(COMPLETE), P(COMPLETE), `complete`.
+- Text-layer runs: `started`, S(searchable-N.pdf) for every output that gets a derivative, then
+  P(searchable-N.pdf) for each of them, S(plan.json), P(plan.json), S(manifest.json),
+  P(manifest.json), S(COMPLETE), P(COMPLETE), `complete`. They publish no `features.json`.
 
 Resume appends no second `started` and no second publication for any artifact. It can repeat
 `staged` for an artifact whose publication never happened. The final manifest and receipt use
@@ -621,7 +628,9 @@ namespace calls to Docker's default, plus the `iceshelf-capture-worker` AppArmor
 requires on AppArmor hosts; settings, evidence, and the residual risk are in
 [deployment isolation](deployment-isolation.md).
 
-The parent stages files in a private mode-0700 temporary directory, cleans it on all exits,
+The parent stages files in a private mode-0700 temporary directory and cleans it whenever it
+leaves through its context managers. The CLI turns `SIGTERM` into such an exit (code 143); a host
+that embeds the library handles `SIGTERM` itself. `SIGKILL` leaves the directory behind. The parent
 launches without shell or preexec_fn, closes inherited descriptors, starts a process group,
 and passes only `LANG`, `PYTHONDONTWRITEBYTECODE`, and a system-only `PATH`. Nonblocking pipes
 bound memory use. Timeout/overflow kills the entire process group and reaps the child.
@@ -742,7 +751,9 @@ another PDFium version, flag set, or origin is a miss, not an error. Entries wri
 the renderer was bound miss as well and stay in the store. Inventory and metadata still run on
 cache hits. Missing/incomplete pages alone are recomputed. Blob
 hashes and page/profile/engine bindings and profile-producible observation shapes are checked
-before adoption; invalid cached observation entries are misses and get recomputed. The store
+before adoption; invalid cached observation entries are misses and get recomputed. A damaged blob
+is never overwritten: its page is recomputed on every run and stays uncached until an operator
+removes the blob. The store
 is operator-local state: its directory (including existing control/artifact directories) must
 be owned by the current user and not group/world-writable. Reused observations are re-validated
 for binding and shape, but their OCR text is not re-derived. Hashes are not authentication;
@@ -903,8 +914,11 @@ version from another origin is distinct evidence.
 The rule is one-sided, because a kept blank page is harmless and a dropped page with content is
 not. A page is blank only if it has no text layer and no annotation, its background reaches
 `min_background`, its ink share and extent stay within the policy, and recognition found no code
-and no value with a letter or digit. Limits are in `corpus/profiles/blank-policy.json`, explicit
-in the policy with no defaults.
+and no value with a letter or digit. A page whose text recognition is incomplete, or where the
+page, a line, or a zone carries a review reason, is kept: missing text is not evidence of a
+blank page. An unknown orientation or skew
+does not keep a page, because both are measured on text and every blank page reports them so.
+Limits are in `corpus/profiles/blank-policy.json`, explicit in the policy with no defaults.
 
 A blank page is excluded without touching the state around it: it does not end the document, the
 separator state and pending evidence carry across it, and a model's decision on it is ignored. A
@@ -1403,7 +1417,9 @@ directory. `iceshelf-capture escl-queue REQUESTS RESULTS SPOOL --state STATE --d
   takes `STATE/lock` per job; while a plain `escl-pull` holds it, nothing is scanned and the
   request stays pending for the next pass (no result, marker removed). A non-file entry at a
   request's result name (for example a symlink) blocks that request without running it until an
-  operator removes the entry. The running marker and its directory are fsynced before the scan.
+  operator removes the entry. If such an entry appears during the scan, the request and its running
+  marker stay in place until the result can be published. The running marker and its directory are
+  fsynced before the scan.
 - **Result.** `RESULTS/<request_id>.json`, `escl-result/1`: `request_id`, `device`,
   `finished_at`, `outcome`, `exit_code` (the `escl-pull` code; null if nothing ran), `code` and
   `message` (`request_invalid`, `interrupted`), `report` (the `escl-pull/1` report as produced;

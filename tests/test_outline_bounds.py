@@ -1,9 +1,11 @@
 """Work bounds for destination tails and name-tree keys (#19b.1 review follow-up)."""
 
 import pikepdf
+import pytest
 from pikepdf import Array, Dictionary, Name, String
 
 from iceshelf_capture import native_outline
+from iceshelf_capture.native_features import _TraversalLimit
 from iceshelf_capture.native_outline import (
     MAX_KEY_BYTES,
     destination_resolver,
@@ -58,6 +60,19 @@ def test_oversized_tails_fall_back_without_being_walked(monkeypatch):
     assert len(entries) == 1000 and {e.view for e in entries} == {("/Fit",)}
 
 
+def test_an_item_with_an_undecidable_name_is_marked_unresolved():
+    pdf = _pdf()
+    item = pdf.make_indirect(
+        Dictionary(Title=String("chapter"), Dest=String(b"k" * (MAX_KEY_BYTES + 1)))
+    )
+    pdf.Root.Outlines = Dictionary(First=item, Last=item, Count=1)
+    (entry,) = outline_entries(pdf)
+    assert entry.unresolved and entry.target is None
+    item.Dest = String("unknown")
+    (entry,) = outline_entries(pdf)
+    assert not entry.unresolved and entry.target is None
+
+
 def test_shared_long_keys_are_converted_once_and_never_resolve(monkeypatch):
     pdf = _pdf()
     page = pdf.pages[0].obj
@@ -78,7 +93,8 @@ def test_shared_long_keys_are_converted_once_and_never_resolve(monkeypatch):
     monkeypatch.setattr(native_outline, "bytes", counted_bytes, raising=False)
     resolve = destination_resolver(pdf)
     for _ in range(1000):
-        assert resolve(big) is None
+        with pytest.raises(_TraversalLimit):  # undecidable, not absent
+            resolve(big)
     assert conversions == 1
     assert resolve(String("ok"))[0].objgen == page.objgen
     assert resolve(String(b"k" * MAX_KEY_BYTES)) is None

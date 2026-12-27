@@ -11,10 +11,13 @@ from corpus.scansim import Distortion, simulate
 from iceshelf_capture import recognition
 from iceshelf_capture.errors import IsolationError
 from iceshelf_capture.models_recognition import (
+    AnchorSpec,
     GeometryRules,
     OCRRules,
     OrientationComparisonRules,
     RecognitionProfile,
+    ZoneSpec,
+    ZoneTemplate,
 )
 from iceshelf_capture.orientation_comparison import STOPPED
 from iceshelf_capture.proposals import propose
@@ -262,10 +265,41 @@ def test_a_text_layer_plan_checks_the_comparison_of_its_observations(tmp_path):
     stored.write_text(result.model_dump_json())
     bound, pages = observations([stored], manifest, (policy,))
     assert len(bound) == len(pages) == 1
-    line = find(result, "ocr_text")
-    stored.write_text(replaced(result, line, confidence=line.confidence / 2).model_dump_json())
-    with pytest.raises(CaptureError, match="Orientation evidence"):
-        observations([stored], manifest, (policy,))
+    line, orientation = find(result, "ocr_text"), find(result, "orientation")
+    for forged in (
+        replaced(result, line, confidence=line.confidence / 2),
+        replaced(result, orientation, orientation_comparison=None),
+    ):
+        stored.write_text(forged.model_dump_json())
+        with pytest.raises(CaptureError, match="Orientation evidence"):
+            observations([stored], manifest, (policy,))
+
+
+def test_an_incomplete_page_of_a_comparison_profile_stays_usable(tmp_path, monkeypatch):
+    path, run = scan(tmp_path, "receipt", 180), recognition.run_worker
+    # Such a page has no zone results either.
+    anchors = tuple(
+        AnchorSpec(name=f"a{x}", kind="mark", position=(x, 50), mark_size=20) for x in (50, 300)
+    )
+    template = ZoneTemplate(
+        page_size=(400, 400),
+        anchors=anchors,
+        zones=(ZoneSpec(name="field", box=(60, 60, 200, 80), source="ocr"),),
+    )
+    policy = profile().model_copy(update={"zones": template})
+
+    def limited(request, **kwargs):
+        if request.operation == "recognize":
+            raise IsolationError("WORKER_TIMEOUT")
+        return run(request, **kwargs)
+
+    monkeypatch.setattr(recognition, "run_worker", limited)
+    result = recognition.recognize_pdf(path, policy)
+    assert find(result, "text_source").text_source.status == "incomplete"
+    monkeypatch.setattr(recognition, "run_worker", run)
+    proposal = propose([path], [result], policy)
+    assert not [each for each in proposal.actions if each.operation == "rotate"]
+    assert "uncertain_orientation" in {each.reason for each in proposal.notices}
 
 
 def test_a_forged_cache_entry_is_recomputed(tmp_path, monkeypatch):

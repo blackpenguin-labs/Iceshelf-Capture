@@ -854,7 +854,8 @@ OSD result is read once, as before. The rule `ocr-comparison/1`:
 1. Read the page as displayed. Count the characters that carry text (letters and digits) and
    weight the line confidence with them. Tesseract turns sideways text itself and reads it as
    confidently as upright text, so confidence alone cannot see a quarter turn. The line boxes
-   can: characters in lines that are taller than wide count as *crosswise*.
+   can: characters in lines that are taller than wide count as *crosswise*. A box without an area
+   does not count.
 2. With fewer than `min_characters` in total, stop: undecided.
 3. If most characters are crosswise, read the page at 90 and 270, else at 180.
 4. The reading with the highest confidence wins if it has at least `min_characters` (default
@@ -878,15 +879,19 @@ present where OSD was certain, or that does not match the applied turn. It also 
 reading of the applied turn again from the page's OCR lines: their text, confidences, and corners
 on the upright raster must give exactly the stored numbers. The other readings leave no lines
 behind, so their numbers are the worker's word. These checks hold for worker answers, for cached
-results, and again when `propose` or a text-layer plan takes up stored observations. A successful
+results, and again when `propose` or a text-layer plan takes up stored observations of a profile
+with this section. A successful
 worker answer never calls a page incomplete, and it holds a comparison only if the request allowed
 one.
 
-A compared page is read two or three times, so such a job holds one page instead of two. If it
-exceeds its time or memory limit, the parent reads the page once more without the comparison.
-If that succeeds, the text is kept, the orientation stays uncertain with its own review text, and
-the result is not cached. If it fails too, the page is incomplete, as without the option. Measured on synthetic pages at 300 dpi (Tesseract 5.3.4): a receipt or letter
-takes 0.3 to 1.2 seconds longer; a page full of 7-point text takes 13 seconds instead of 7, and
+A page is read up to three times, so a job of such a profile holds one page instead of two. If it
+exceeds its time or memory limit, the parent reads the page once more without the comparison. If
+that attempt fails too, the page is incomplete, as without the option. If it succeeds, its text is
+kept. Where a comparison would have been due, the orientation then stays uncertain with the review
+text `OCR comparison stopped at the worker limits`, and the result is not cached; a page with a
+certain OSD result or without OCR is complete and cached as usual.
+
+Measured on synthetic pages at 300 dpi (Tesseract 5.3.4): a receipt or letter takes 0.3 to 1.2 seconds longer; a page full of 7-point text takes 13 seconds instead of 7, and
 19 seconds when it lies sideways.
 
 The limits come from a synthetic calibration with 24 page kinds, upright and upside down. Pages

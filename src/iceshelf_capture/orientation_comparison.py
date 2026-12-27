@@ -7,6 +7,8 @@ same text upside down. It also reads lines that run crosswise, by turning them i
 confidence alone cannot separate 0 from 90 degrees; the shape of the line boxes does.
 """
 
+import math
+
 from iceshelf_capture.geometry import original_pixel, point_to_pixel
 from iceshelf_capture.models_observation import (
     Observation,
@@ -42,6 +44,8 @@ def measure(degrees, lines, *, truncated=False) -> OrientationReading:
     upright, crosswise = [], 0
     for text, (x0, y0, x1, y1), confidence in lines:
         amount = text_amount(text)
+        if x0 == x1 or y0 == y1:
+            continue  # a box without an area has no direction and is no evidence
         if y1 - y0 > x1 - x0:
             crosswise += amount
         else:
@@ -124,13 +128,10 @@ def correction(item: Observation, rules: GeometryRules) -> int | None:
 
 def _pixel_box(line: Observation, raster, applied: int):
     """The box in which OCR read a page line on the turned raster, from its stored corners."""
-    if line.raster != raster or raster is None or len(line.location or ()) != 4:
+    if line.raster != raster or len(line.location or ()) != 4:
         raise ValueError("A compared line needs its place on the compared raster.")
     if line.value is None or line.confidence is None:
         raise ValueError("A compared line needs its text and confidence.")
-    left, bottom, right, top = raster.crop_box
-    if not (left < right and bottom < top):
-        raise ValueError("The compared raster shows no region.")
     width, height = raster.width_px, raster.height_px
     if applied in (90, 270):
         width, height = height, width
@@ -160,10 +161,14 @@ def matches_page(item: Observation, applied: int, lines, *, truncated: bool) -> 
     )
     if used is None:
         return False
+    left, bottom, right, top = item.raster.crop_box
+    if not (0 < right - left < math.inf and 0 < top - bottom < math.inf):
+        return False  # The raster shows no region of the page.
     try:
         boxes = [
             (line.value, _pixel_box(line, item.raster, applied), line.confidence) for line in lines
         ]
+        # Raises a ValueError too when the lines hold more text than one OCR pass returns.
+        return measure(applied, boxes, truncated=truncated) == used
     except (ValueError, OverflowError):  # OverflowError: an infinite coordinate
         return False
-    return measure(applied, boxes, truncated=truncated) == used

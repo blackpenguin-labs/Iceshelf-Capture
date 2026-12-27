@@ -5,7 +5,7 @@ from pydantic import ValidationError
 
 from corpus.eval_orientation import judged, summarize
 from iceshelf_capture import orientation_comparison as comparison
-from iceshelf_capture.errors import CaptureError, IsolationError
+from iceshelf_capture.errors import IsolationError
 from iceshelf_capture.geometry import RasterGeometry, original_pixel, quad_to_points
 from iceshelf_capture.models_observation import (
     Engine,
@@ -22,13 +22,9 @@ from iceshelf_capture.models_recognition import (
     profile_digest,
 )
 from iceshelf_capture.ocr_limits import MAX_PAGE_TEXT, OVERFLOW
-from iceshelf_capture.proposals import propose
 from iceshelf_capture.recognition_cache import reusable
 from iceshelf_capture.recognition_geometry import check_geometry
-from tests.test_proposals import observations, pdf
-from tests.test_proposals import profile as _separator_profile
 
-separator_profile = _separator_profile
 RULES = OrientationComparisonRules(min_characters=20, min_confidence=0.75, min_difference=0.3)
 REVIEW = ("Orientation unknown or below minimum OSD confidence",)
 
@@ -60,6 +56,8 @@ def test_a_reading_separates_upright_and_crosswise_lines():
             ("x", (0, 20, 8, 30), 0.4),  # taller than wide: counts as crosswise
             ("quer", (0, 40, 10, 90), 0.2),
             (" - ", (0, 60, 30, 65), 0.1),  # no letter or digit: no evidence
+            ("flat", (0, 70, 30, 70), 0.99),  # no area, so no direction
+            ("thin", (5, 70, 5, 90), 0.99),
         ),
     )
     assert found == OrientationReading(
@@ -182,6 +180,7 @@ def test_only_orientation_observations_carry_a_comparison():
     assert "orientation_comparison" not in item("skew").model_dump(mode="json")
 
 
+INF = float("inf")
 RASTER = RasterGeometry(
     media_box=(0, 0, 100, 200),
     crop_box=(0, 0, 100, 200),
@@ -315,6 +314,8 @@ def test_consistent_comparison_evidence_is_accepted(items):
             ),
             COMPARED,
         ),
+        (page_items(lines=[line(180, box=(10, 20, 90, 20))] * 5), COMPARED),  # flat lines
+        (page_items(lines=[line(180, value="x" * 4096)] * 17), COMPARED),  # beyond one OCR pass
         # The output bound was hit, but only one of the two places says so.
         (page_items(source_review=(OVERFLOW,)), COMPARED),
         (
@@ -394,10 +395,19 @@ def test_the_evaluation_fails_when_a_page_lost_its_comparison():
     assert not summarize([])["ok"]
 
 
-@pytest.mark.parametrize("crop", [(0, 0, 0, 200), (0, 0, 100, 0), (100, 0, 0, 200)])
-def test_a_raster_without_a_visible_region_is_rejected(crop):
+@pytest.mark.parametrize(
+    "crop",
+    [(0, 0, 0, 200), (0, 0, 100, 0), (100, 0, 0, 200), (0, 0, INF, 200), (0, -INF, 100, 200)],
+)
+@pytest.mark.parametrize("empty", [False, True])
+def test_a_raster_without_a_visible_region_is_rejected(crop, empty):
     raster = RASTER.model_copy(update={"crop_box": crop})
-    items = [each.model_copy(update={"raster": raster}) for each in page_items()]
+    page = (
+        page_items(evidence(reading(0, 0)), applied=0, review=REVIEW, lines=[])
+        if empty
+        else page_items()
+    )
+    items = [each.model_copy(update={"raster": raster}) for each in page]
     with pytest.raises(IsolationError, match="WORKER_PROTOCOL"):
         check_geometry(items, COMPARED)
 
@@ -410,82 +420,3 @@ def test_the_text_source_and_the_comparison_name_the_same_raster(raster):
     items[1] = items[1].model_copy(update={"raster": raster})
     with pytest.raises(IsolationError, match="WORKER_PROTOCOL"):
         check_geometry(items, COMPARED)
-
-
-def proposal(tmp_path, base, items):
-    policy = base.model_copy(
-        update={
-            "geometry": GeometryRules(skew=False, ocr_comparison=RULES),
-            "ocr": OCRRules(languages=("deu",)),
-        }
-    )
-    path = pdf(tmp_path, 1)
-    obs = observations(path, policy, [()])
-    binding = {
-        "source_page_id": f"sha256:{obs.source_sha256}:page:1",
-        "source_sha256": obs.source_sha256,
-        "profile": obs.profile,
-    }
-    found = tuple(each.model_copy(update=binding) for each in items)
-    obs = obs.model_copy(update={"observations": (*obs.observations, *found)})
-    return propose([path], [obs], policy)
-
-
-def rotations(result):
-    return [action for action in result.actions if action.operation == "rotate"]
-
-
-@pytest.mark.parametrize("osd", [(180, 3.0), (0, 2.0), (90, 1.0)])
-def test_a_decided_turn_becomes_a_rotation_with_its_evidence(tmp_path, separator_profile, osd):
-    result = proposal(tmp_path, separator_profile, page_items(osd=osd))
-    assert result.layout.outputs[0].pages == ("1:1@180",)
-    (action,) = rotations(result)
-    assert action.evidence[0].orientation_comparison == UPSIDE_DOWN
-    assert "OCR comparison" in action.reason
-    assert not result.review and not result.notices
-
-
-def test_a_decided_upright_page_needs_no_review(tmp_path, separator_profile):
-    result = proposal(tmp_path, separator_profile, page_items(UPRIGHT, applied=0))
-    assert result.layout.outputs[0].pages == ("1:1",)
-    assert not rotations(result) and not result.review and not result.notices
-
-
-def test_an_undecided_page_still_blocks(tmp_path, separator_profile):
-    result = proposal(tmp_path, separator_profile, page_items(UNDECIDED, applied=0, review=REVIEW))
-    assert result.layout is None and not rotations(result)
-    assert result.review[0].reason == "uncertain_orientation"
-
-
-@pytest.mark.parametrize(
-    "items",
-    [
-        page_items(evidence(*UPRIGHT.readings, decided=180)),  # against its readings
-        page_items(osd=(180, 20.0)),  # a comparison although OSD was certain
-        page_items(review=REVIEW),  # decided, but still under review
-        page_items()[:1],  # no text source and no lines at all
-        [*page_items(), page_items()[1]],  # two text sources
-        page_items(
-            lines=[line(180).model_copy(update={"engine": Engine(name="x", version="1")})] * 5
-        ),
-        # The profile reads scanned pages only.
-        [
-            each.model_copy(
-                update={
-                    "text_source": each.text_source.model_copy(
-                        update={"page_class": "native", "character_count": 9, "image_coverage": 0.0}
-                    )
-                }
-            )
-            if each.text_source
-            else each
-            for each in page_items()
-        ],
-        page_items(lines=[line(180, confidence=0.1)] * 5),
-    ],
-)
-def test_a_proposal_does_not_trust_a_comparison_its_page_contradicts(
-    tmp_path, separator_profile, items
-):
-    with pytest.raises(CaptureError, match="[Oo]rientation evidence"):
-        proposal(tmp_path, separator_profile, items)

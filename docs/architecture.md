@@ -653,7 +653,8 @@ Apply checks the overall deadline between phases and before publication of `COMP
 synchronous filesystem operations themselves are not interruptible by this supervisor.
 
 Stable worker error codes: `ISOLATION_UNAVAILABLE`, `INPUT_REJECTED`, `WORKER_TIMEOUT`,
-`RESOURCE_LIMIT`, `WORKER_CRASH`, `WORKER_PROTOCOL`, and `OUTPUT_INVALID`. CPU/file-size signals
+`RESOURCE_LIMIT`, `WORKER_CRASH`, `WORKER_PROTOCOL`, `OUTPUT_INVALID`, and `OCR_UNAVAILABLE`
+(missing language data or glyphless font, or an engine that does not start). CPU/file-size signals
 and reported allocation failures map to `RESOURCE_LIMIT`; other signals map to `WORKER_CRASH`.
 Under strict isolation bubblewrap exits with 128 + signal instead of passing the signal on, and
 the parent translates that status back before it applies the same mapping (#57).
@@ -730,7 +731,8 @@ Tesseract's mean word confidence divided by 100. Confidence is not a correctness
 values below the profile threshold carry a review reason. OCR is **not guaranteed verbatim**.
 
 Bounds are 256 lines/page, 4,096 characters/line, 65,536 characters/page; overflow is reviewed
-but complete, never silently accepted. Zone text joins whole bounded lines with newlines and is
+but complete, never silently accepted. The text-layer plan and manifest name such a page with
+`ocr_truncated`. Zone text joins whole bounded lines with newlines and is
 also capped at 65,536 characters, with visible overflow. OCR jobs contain at most two pages
 (estimated ten seconds/page, targeting twenty seconds below the 30-second CPU and 60-second
 wall limits), as well as the existing pixel bound. This is a conservative scheduling heuristic,
@@ -741,14 +743,17 @@ returns an incomplete observation while successful pages survive. Other worker f
 per-page observation sets. The `ArtifactKey` uses source SHA-256, page, operation
 `recognize-ocr/1`, Tesseract version, and a canonical digest of the complete profile digest,
 engine provenance (including every language-data hash and the enabled OSD hash), the renderer
-build (PDFium version, feature flags, and origin; since 0.1.0a21, #195), and implementation
-revision `ocr-geometry/4` (`/3` invalidated pre-review skew and zone OCR results; `/4`
-invalidates zone text read before every registered polygon was masked, #105, and text-source
-classes measured against the raw instead of the visible CropBox area, #19). One bounded
+build (PDFium version, feature flags, and origin; since 0.1.0a21, #195), the version of the
+code reader (zxing-cpp) when the profile reads codes, and implementation
+revision `ocr-geometry/5` (`/3` invalidated pre-review skew and zone OCR results; `/4`
+invalidated zone text read before every registered polygon was masked, #105, and text-source
+classes measured against the raw instead of the visible CropBox area, #19; `/5` invalidates
+entries that did not name their code reader, #74). One bounded
 `ocr_info` worker reports both engines without doing OCR, so the parent imports no native
 library for the key. A result is reused only under the renderer build that produced it;
-another PDFium version, flag set, or origin is a miss, not an error. Entries written before
-the renderer was bound miss as well and stay in the store. Inventory and metadata still run on
+another PDFium version, flag set, or origin is a miss, not an error. The same holds for the code
+reader, whose version is also compared with the cached code observations. Entries written before
+the renderer or the reader was bound miss as well and stay in the store. Inventory and metadata still run on
 cache hits. Missing/incomplete pages alone are recomputed. Blob
 hashes and page/profile/engine bindings and profile-producible observation shapes are checked
 before adoption; invalid cached observation entries are misses and get recomputed. A damaged blob
@@ -956,7 +961,8 @@ below, retaining version 2's bound profile content and confidence evidence. Plan
 earlier): regenerate a plan and use a new directory for old `/1` or `/2` runs. Both legacy models
 remain available for read-only status, not execution.
 No existing artifact is rewritten. Journal/1 recognizes all three text-layer plan versions;
-worker/1 adds `textlayer_font`, `textlayer_state`, `textlayer_transform`, and `textlayer_verify`.
+worker/1 adds `textlayer_font`, `textlayer_state`, `textlayer_text`, `textlayer_transform`, and
+`textlayer_verify`.
 Status understands completed and interrupted text-layer runs.
 
 The plan digest uses the existing canonical JSON convention excluding `plan_digest`. `run`
@@ -985,7 +991,22 @@ A complete OCR result on scanned/empty pages is `add` only with nonempty lines a
 character-weighted mean confidence: `sum(confidence * len(text)) / sum(len(text))` must be at
 least that bound profile's OCR `min_confidence`. Equality passes; no pre-comparison rounding
 or whitespace stripping is used. Otherwise eligible pages skip as `low_confidence` or, with
-zero OCR lines, `no_text` (never an empty layer). Missing line confidence or empty line text is
+zero OCR lines, `no_text` (never an empty layer). A page is also skipped as a whole, because a
+page with a missing line would look complete, when Apply could not finish it:
+
+- `unverifiable_text`: a line does not survive the independent check of the derivative.
+  `textlayer_text` writes the planned lines on empty pages with the same boxes and rotation and
+  reads them back with the function that verifies the derivative. Known cases are compatibility
+  ligatures such as U+FB01, characters outside the BMP, NUL, and lines of whitespace only.
+  Each page is judged alone, also when it has more characters than one font can hold. The pages
+  of a long output go to several workers, at most 256 KiB of planned pages (their JSON in UTF-8)
+  each. A page that alone is larger has this reason too. The 65,536 characters at which
+  recognition stops for a page fit when they are printable characters of the BMP.
+- `reserved_font_resource`: the page already has a font resource named `/SPCAPText`.
+
+`ocr_truncated: true` marks a page whose OCR output hit its bound, in the plan and in the
+manifest; text beyond the bound is missing there. The field is absent on every other page, so
+their plans and manifests keep their bytes. Missing line confidence or empty line text is
 an input error. Every page with OCR lines records `ocr_confidence` and `min_confidence`, even
 when native/hybrid policy skips it; both are null with no lines. `line_count` counts written
 lines and is zero for skips. This confidence gate is a heuristic, not correctness assurance:
@@ -1002,11 +1023,12 @@ Only the worker reads Tesseract's `pdf.ttf`, from the fixed directory list used 
 Its SHA-256 appears in the plan and manifest and is rechecked during transformation and fresh
 verification. No font is vendored, downloaded or substituted. The font is embedded as
 Type0/Identity-H with a CIDFontType2 descendant, an explicit CID-to-glyph map to Tesseract's
-synthetic glyph 1, and a ToUnicode CMap (including UTF-16 surrogate pairs when needed).
+synthetic glyph 1, and a ToUnicode CMap. PDFium does not give back characters outside the BMP
+from such a map, so planning skips a page with one.
 Glyph 0 has no metrics and caused PDFium to drop rotated text; glyph 1 supplies the required
 synthetic bounds. Rendering mode 3 makes the text invisible. The reserved resource `/SPCAPText`
-is added to a page-local shallow copy of its resource/font dictionaries; a collision is an
-explicit error, never an overwrite. See the [font license inventory](native-licenses.md).
+is added to a page-local shallow copy of its resource/font dictionaries; planning skips a page
+that already has it, and Apply never overwrites it. See the [font license inventory](native-licenses.md).
 
 `textlayer_stream.program` converts each ordered OCR quad (displayed TL/TR/BR/BL) from unrotated
 MediaBox/top-left points to user space `(mx0+x, my1-y)`. The baseline starts at BL; font size is
@@ -1309,8 +1331,12 @@ stays network-free.
   budget, and there is no cross-job quota: the next job starts with a fresh budget. Sizing: ADR
   0004 records 0.57–0.67 MB per page, so a 50-sheet duplex stack of 100 pages is about 57–67 MB
   in one PDF, under the 128 MiB budget, which equals the single-input limit; wait (bounded) for a
-  terminal `JobState`; always send `DELETE` (404 tolerated), also on errors, `SIGTERM`, and
-  `SIGINT`. A stop signal sent to the process ends the job at once, also while the device holds
+  terminal `JobState`; send `DELETE` (404 tolerated) for every job whose create request returned a
+  URL that passed validation, also on errors, `SIGTERM`, and `SIGINT`. When that request fails
+  after the device may have accepted the job (timeout, stop signal, missing or unsafe `Location`),
+  no `DELETE` is sent and the error ends with `The scan job may remain on the device.` A stop
+  signal in the short moment between the answer and the start of the download can leave the job
+  without this notice. A stop signal sent to the process ends the job at once, also while the device holds
   `NextDocument`: the helper threads (the status poller and every request's deadline timer)
   start with `SIGINT` and `SIGTERM` blocked, so the kernel delivers them only to the main thread,
   whose handler interrupts the blocking read. The `DELETE` that follows is bounded by `--timeout`, not by

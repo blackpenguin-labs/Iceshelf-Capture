@@ -8,7 +8,7 @@ from PIL import Image
 
 from iceshelf_capture.errors import CaptureError
 from iceshelf_capture.models_observation import Engine
-from iceshelf_capture.ocr_data import language_data
+from iceshelf_capture.ocr_data import ENGINE_FAILED, language_data
 from iceshelf_capture.ocr_limits import MAX_LINE_TEXT, MAX_LINES, MAX_PAGE_TEXT, OVERFLOW
 
 
@@ -27,8 +27,12 @@ class Tesseract:
         if orientation:
             _, osd_hash = language_data(("osd",))
             hashes.update(osd_hash)
-        self.lib = C.CDLL("libtesseract.so.5")
-        self._signatures()
+        try:
+            self.lib = C.CDLL("libtesseract.so.5")
+            self._signatures()
+        except (OSError, AttributeError):
+            # The library is not installed, or it is not the one this binding knows.
+            raise CaptureError(ENGINE_FAILED) from None
         self.engine = Engine(
             name="tesseract",
             version=self.lib.TessVersion().decode(),
@@ -41,7 +45,7 @@ class Tesseract:
             self.handle, str(directory).encode(), "+".join(languages).encode()
         ):
             self.close()
-            raise CaptureError("OCR engine initialization failed.")
+            raise CaptureError(ENGINE_FAILED)
 
     def _signatures(self) -> None:
         ptr, integer = C.c_void_p, C.c_int

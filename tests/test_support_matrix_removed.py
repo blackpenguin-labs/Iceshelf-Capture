@@ -11,6 +11,7 @@ import pikepdf
 import pytest
 from pikepdf import Array, Dictionary, Name, String
 
+from iceshelf_capture.errors import IsolationError
 from tests.feature_helpers import XMP_CONTENT
 from tests.support_matrix_helpers import (
     OPERATIONS,
@@ -20,6 +21,7 @@ from tests.support_matrix_helpers import (
     prepare,
     removed,
     scan_pdf,
+    with_annotation,
 )
 
 RECORDED = {
@@ -266,3 +268,69 @@ def test_metadata_that_a_page_carries_stays_with_the_page(tmp_path):
         carried = [page.obj.get("/Metadata") for page in pdf.pages]
         assert [item is not None for item in carried] == [False, False, True]
         assert carried[2].read_bytes() == b"<synthetic/>"
+
+
+def _referencing(value):
+    """A catalog with scripts, and an annotation that refers to a part of it by a private key."""
+
+    def change(pdf):
+        catalog_features(pdf)
+        for key in ("/Names", "/OpenAction"):
+            pdf.Root[key] = pdf.make_indirect(pdf.Root[key])
+        link = Dictionary(
+            Type=Name.Annot,
+            Subtype=Name.Link,
+            Rect=Array([10, 10, 20, 20]),
+            A=Dictionary(S=Name.URI, URI=String("https://example.invalid/")),
+        )
+        if value is not None:
+            link.Synthetic = value(pdf)
+        with_annotation(pdf, 2, link)
+
+    return change
+
+
+@pytest.mark.parametrize("operation", [name for name in OPERATIONS if name != "rotate"])
+def test_a_page_that_brings_the_source_catalog_along_is_refused(tmp_path, operation):
+    # A page with an annotation cannot be deskewed; there the reference sits in the page itself.
+    if operation == "deskew":
+
+        def change(pdf):
+            catalog_features(pdf)
+            pdf.pages[1].obj.PieceInfo = Dictionary(Synthetic=pdf.Root)
+    else:
+        change = _referencing(lambda pdf: pdf.Root)
+    build = scan_pdf if operation == "deskew" else identity_pdf
+    sources = [build(tmp_path / "source.pdf", change=change)]
+    if operation == "merge":
+        sources.append(identity_pdf(tmp_path / "other.pdf", label="OTHER"))
+    prepared, before, output = prepare(operation, sources), originals(sources), tmp_path / "run"
+    with pytest.raises(IsolationError) as caught:
+        prepared.apply(output)
+    assert (caught.value.code, caught.value.context) == (
+        "OUTPUT_INVALID",
+        {"check": "stray_objects"},
+    )
+    assert not list(output.rglob("*.pdf")) and not (output / "COMPLETE").exists()
+    assert originals(sources) == before
+
+
+@pytest.mark.parametrize("operation", [name for name in OPERATIONS if name != "deskew"])
+@pytest.mark.parametrize(
+    "value", [None, lambda pdf: pdf.Root.Names, lambda pdf: pdf.Root.OpenAction]
+)
+def test_an_annotation_that_refers_to_less_than_the_catalog_is_kept(tmp_path, operation, value):
+    _, output, _ = run(tmp_path, operation, _referencing(value))
+    kept = 0
+    for path in output.glob("*.pdf"):
+        with pikepdf.open(path) as pdf:
+            catalogs = [o for o in pdf.objects if isinstance(o, Dictionary) and "/Pages" in o]
+            assert len(catalogs) == 1
+            kept += sum("/Synthetic" in a for page in pdf.pages for a in page.get("/Annots", []))
+    assert bool(kept) is (value is not None)
+
+
+def test_rotation_keeps_a_reference_to_its_own_catalog(tmp_path):
+    _, output, _ = run(tmp_path, "rotate", _referencing(lambda pdf: pdf.Root))
+    with pikepdf.open(output / "result.pdf") as pdf:
+        assert pdf.pages[1].Annots[0].Synthetic.objgen == pdf.Root.objgen

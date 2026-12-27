@@ -29,7 +29,13 @@ from iceshelf_capture.batch_execution import apply_batch_plan
 from iceshelf_capture.diagnostics import error_report
 from iceshelf_capture.errors import CaptureError
 from iceshelf_capture.execution import apply_plan
-from iceshelf_capture.models_features import FeatureReportV5
+from iceshelf_capture.models import SourceDocument
+from iceshelf_capture.models_features import (
+    CatalogEntries,
+    DocumentFeatures,
+    DocumentFeaturesV4,
+    FeatureReportV5,
+)
 from iceshelf_capture.pdf_io import inspect_pdf
 from iceshelf_capture.planning import create_plan, plan_from_inventory
 from iceshelf_capture.status import run_status
@@ -428,3 +434,13 @@ def with_annotation(pdf, number: int, annotation) -> None:
     if "/Annots" not in page:
         page.Annots = Array()
     page.Annots.append(pdf.make_indirect(annotation))
+
+
+def features_v4(source: SourceDocument, **observed) -> DocumentFeaturesV4:
+    """The observation of a source without any feature, except for what is given."""
+    plain = DocumentFeatures(source=source).model_dump()
+    plain |= {
+        "schema_version": "features/4",
+        "catalog": CatalogEntries(kinds=(), unknown_entries=0),
+    }
+    return DocumentFeaturesV4.model_validate(plain | {"source": source} | observed)

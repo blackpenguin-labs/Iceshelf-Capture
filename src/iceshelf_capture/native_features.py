@@ -227,7 +227,14 @@ def _pdfa_claim(stream) -> bool:
         return True
 
 
-def detect(pdf: pikepdf.Pdf, source: SourceDocument, resolve=None) -> DocumentFeaturesV4:
+def detect(
+    pdf: pikepdf.Pdf,
+    source: SourceDocument,
+    resolve=None,
+    *,
+    optional_content_problem=None,
+    form_problem=None,
+) -> DocumentFeaturesV4:
     """Read-only feature evidence; resolve is an optional shared destination resolver."""
     root = pdf.Root
     form = _dict(root.get("/AcroForm"))
@@ -280,6 +287,7 @@ def detect(pdf: pikepdf.Pdf, source: SourceDocument, resolve=None) -> DocumentFe
     _, struct_pages, dead_pages = page_details(pdf, resolve)
     names = _dict(root.get("/Names"))
     return DocumentFeaturesV4(
+        schema_version="features/4",
         source=source,
         catalog=catalog_entries(root),
         signatures=signatures,
@@ -288,6 +296,9 @@ def detect(pdf: pikepdf.Pdf, source: SourceDocument, resolve=None) -> DocumentFe
         structure_tree="/StructTreeRoot" in root
         or _dict(root.get("/MarkInfo")).get("/Marked") is True,
         optional_content=optional,
+        optional_content_configs="/Configs" in _dict(root.get("/OCProperties")),
+        optional_content_problem=optional_content_problem,
+        form_problem=form_problem,
         embedded_files="/EmbeddedFiles" in names or "/AF" in root,
         javascript="/JavaScript" in names
         or _javascript(root.get("/OpenAction"))

@@ -121,14 +121,14 @@ functions.
 
 | Situation | What Capture does | What the host does |
 | --- | --- | --- |
-| Output directory exists with no journal | Status reports `blocked` with `journal_missing`. A starting writer can temporarily hold this state | Stop the job and its retries under the host lease. Preserve the directory and follow the [reservation runbook](recovery.md#a-run-directory-without-a-journal) |
+| Output directory exists with no journal | Status reports `blocked` with `journal_missing`. A starting writer shows this state only until it holds its lock, then `resumable` with `writer_active` | Stop the job and its retries under the host lease. Preserve the directory and follow the [reservation runbook](recovery.md#a-run-directory-without-a-journal) |
 | Source changed after planning | `check_plan` and Apply reject with `PLAN_STALE`; no run directory is created | Inspect again and create a new plan |
 | Plan edited without a new digest | `parse_plan` and Apply reject with `PLAN_INVALID` | Create a new plan; never patch a digest |
 | Unsupported or unsafe PDF | `INPUT_REJECTED`, or `UNSUPPORTED_FEATURE` with a message naming the feature; see the [support matrix](pdf-support.md) | Report to the user; no retry helps |
 | Process killed or failed during Apply, or its outcome is unknown | Usually the run has no `COMPLETE` and status is `resumable` or `blocked`. A kill after the receipt was published leaves a `complete` run | Read `run_status` first. For `resumable`, call Apply with `resume=True` and the same plan, sources, package and engine versions, isolation mode, and limits. For `complete`, continue with publication |
 | Interrupted run after a package upgrade, or resumed with another plan or source | `RESUME_MISMATCH`: the run identity binds plan, sources, limits, isolation mode, and the package and engine versions | Resume with the original request and installation, or start a new run in a new directory |
 | Run is `blocked` | Nothing is changed; the status `reason` is a fixed code such as `unexpected_file` or `hash_mismatch`, and a resume is rejected with `RUN_BLOCKED` | Stop and involve an operator; do not publish |
-| Another process is working on the run | `RUN_BUSY`; nothing is changed | Wait for the other process, then read `run_status` |
+| Another process is working on the run | Apply is rejected with `RUN_BUSY`; status answers `resumable` (with the reason `writer_active` where it could not read a settled state) or a verified `complete`, never `blocked`; nothing is changed | Wait for the other process, then read `run_status` |
 | Run is already `complete` | A second Apply is rejected and nothing is rewritten: with `resume=True` as `RUN_COMPLETE` (a `CaptureError`), without it as `OUTPUT_EXISTS` (a `FileExistsError`, because the directory exists) | Check `run_status` first; do not apply again; publish from the existing run |
 | Timeout or resource limit in a worker | `WORKER_TIMEOUT` or `RESOURCE_LIMIT`; no receipt | Host policy. A repeat does the same bounded work; after a failed Apply read `run_status` first |
 | Publication step failed or its outcome is unknown | Nothing: the run stays `complete` | Repeat the host's own idempotent publication from the receipt hashes |
@@ -204,12 +204,17 @@ code was. A consumer that meets a code it does not know falls back to its `actio
 | `RUN_BLOCKED` | `operator` | The run directory is missing its journal, inconsistent, changed from outside, or records a completion without valid evidence. Nothing was changed; do not publish from it |
 | `IO_ERROR` | `operator` | The operating system refused a file operation; context `errno` is the errno name |
 | `ISOLATION_UNAVAILABLE` | `operator` | Strict isolation cannot be established on this host. Context `{"worker":"unsupported_installation"}` identifies a worker installation rejected before native work starts |
+| `OCR_UNAVAILABLE` | `operator` | Text recognition is not usable on this host: the requested language data or the glyphless font is missing, or the engine library is not installed or does not start. The document was not judged. A language that the profile should not name ends here as well |
 | `WORKER_CRASH` | `operator` | The isolated worker failed without a classified result. Context `worker` is `internal_error` or `os_error` when the worker ran and reported the failure itself, and absent when the process died or could not be started |
 | `WORKER_PROTOCOL` | `operator` | The request to or the response from the isolated worker was invalid |
 | `OUTPUT_INVALID` | `operator` | The produced output failed verification; no result was published. Context `check` names the output check that failed, see [Output checks](#output-checks) |
 | `INTERNAL` | `operator` | An unexpected error outside the catalogue; context `type` is the exception type name |
 
-The seven isolation codes keep their names and meaning. `WORKER_CRASH` still covers both an
+`OCR_UNAVAILABLE` is new after 0.2.0a4 (#76). Its three conditions were `INPUT_REJECTED` with the
+action `correct` before, which blamed the document. A consumer that does not know the code yet
+falls back to `operator`.
+
+The seven older isolation codes keep their names and meaning. `WORKER_CRASH` still covers both an
 abnormal worker exit and an error the worker could not classify, so a consumer that maps it
 needs no change; the context `worker` separates the two. An internal error is deterministic for
 the same input and installation, while an abnormal exit can be a kill from outside. A new code is a compatible addition
@@ -245,7 +250,7 @@ for another code is refused as `WORKER_PROTOCOL`.
 | `page_geometry` | An output page's boxes differ from its source page. |
 | `page_links` | An output page's links differ from the expected links. |
 | `document_features` | An output's document features, form, layers, or outline differ. |
-| `stray_objects` | An output keeps a stale form object or an annotation copy. |
+| `stray_objects` | An output keeps a stale form object, an annotation copy, or the catalog of a source. |
 | `feature_removals` | The transform's removals differ from the planned feature report. |
 | `feature_report` | A run's features.json differs from the report of this Apply. |
 | `annotation_copy` | Copying a page's annotations or link targets lost an entry. |
@@ -434,6 +439,21 @@ tables below against the code.
 - Supported Python versions, native dependency versions, and isolation prerequisites are in
   [Runtime compatibility](compatibility.md).
 
+### Text layers after 0.2.0a4
+
+The schema versions stay the same; two additions can appear in new text-layer plans and
+manifests, and a consumer with strict models of its own accepts them before upgrading:
+
+- `ocr_truncated: true` on a page whose OCR output hit its bound (#72). Text beyond the bound
+  is missing in the text layer. The field is absent on every other page, so all other plans
+  and manifests keep their bytes and digests.
+- The skip reasons `unverifiable_text` and `reserved_font_resource` (#73). Such a page made
+  Apply fail before; now it keeps its place without a text layer and the other pages get theirs.
+
+A plan with such a page that an earlier version made and that was not applied yet is rejected
+with `PLAN_STALE`; create a new plan. All other stored plans stay valid. See the
+[text-layer decisions](architecture.md).
+
 ### Deskew fitting in 0.2.0a3
 
 `create_batch_plan(paths, layout, min_fit_scale=0.95)` allows a uniform reduction of up
@@ -480,6 +500,9 @@ Planning and Apply also check layout-dependent compatibility on the actual input
 
 Read a run's `features.json` by its `schema_version`. Version 0.1.0a22 writes
 `feature-report/5` (`FeatureReportV5`). `FeatureReport` still reads `feature-report/4`.
+After 0.2.0a4 a `feature-report/5` whose inputs lack any field that the writer always emits is
+refused (#75); before, a missing field read as "feature absent". Reports of the writer and their
+bytes are unchanged, and `features/1` to `features/3` keep their defaults.
 After validating a version 5 report, `report.matches_catalog_plan(plan)` returns whether its
 catalog losses cover the contributing input/output pairs for that plan. `run_status` also
 checks the plan digest, ordered sources and the evidence bound by the run.

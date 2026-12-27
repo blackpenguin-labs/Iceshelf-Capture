@@ -8,6 +8,7 @@ import errno
 import fcntl
 import os
 import stat
+import struct
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -186,6 +187,16 @@ def read_journal(output_dir: Path) -> JournalState:
     return state
 
 
+# Open file description locks of Linux. Python builds against an old C library, such as those of
+# uv, have no names for them.
+_F_OFD_GETLK, _F_OFD_SETLK = 36, 37
+_FLOCK = "hhqqi4x"  # struct flock of 64-bit Linux: type, whence, start, length, pid
+
+
+def _whole_file(kind: int) -> bytes:
+    return struct.pack(_FLOCK, kind, os.SEEK_SET, 0, 0, 0)
+
+
 @contextmanager
 def writer_lock(output_dir: Path) -> Generator[None]:
     """Hold the exclusive single-writer lock for an output directory; fail fast if taken.
@@ -212,7 +223,45 @@ def writer_lock(output_dir: Path) -> Generator[None]:
             raise CaptureError(
                 "Another process is writing to this output directory.", code="RUN_BUSY"
             ) from None
+        # flock alone decides who writes. This second lock only shows the writer to
+        # ``writer_active``: flock can be tried but not asked, and a reader that tries it holds it.
+        try:
+            fcntl.fcntl(descriptor, _F_OFD_SETLK, _whole_file(fcntl.F_WRLCK))
+        except OSError as error:
+            # A writer that status cannot see must not start: another program locked the file, or
+            # the kernel has no lock left. Only where these locks do not exist does it go on.
+            if error.errno in (errno.EAGAIN, errno.EACCES):
+                raise CaptureError(
+                    "Another process is writing to this output directory.", code="RUN_BUSY"
+                ) from None
+            if error.errno not in (errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP):
+                raise
         yield
+    finally:
+        os.close(descriptor)
+
+
+def writer_active(output_dir: Path) -> bool:
+    """Whether a process holds the writer lock now.
+
+    Creates and changes nothing and takes no lock, so it never stands in a writer's way.
+    """
+    control = output_dir / CONTROL_DIR
+    try:
+        if control.is_symlink():
+            return False
+        descriptor = os.open(control / LOCK_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return False
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            return False
+        found = fcntl.fcntl(descriptor, _F_OFD_GETLK, _whole_file(fcntl.F_RDLCK))
+        kind, *_, owner = struct.unpack(_FLOCK, found)
+        # The kernel names no process for such a lock; a record lock of another program has one.
+        return kind != fcntl.F_UNLCK and owner == -1
+    except OSError:
+        return False
     finally:
         os.close(descriptor)
 

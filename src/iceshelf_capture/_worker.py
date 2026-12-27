@@ -9,6 +9,7 @@ from typing import get_args
 
 from iceshelf_capture.errors import CaptureError, IsolationError
 from iceshelf_capture.limits import DEFAULT_LIMITS, WorkerLimits
+from iceshelf_capture.ocr_data import HOST_CONDITIONS
 from iceshelf_capture.worker_protocol import (
     BatchVerification,
     Detail,
@@ -113,6 +114,8 @@ def main() -> None:
                     if request.operation == "textlayer_state"
                     else native_textlayer.font_info()
                     if request.operation == "textlayer_font"
+                    else native_textlayer.probe_text(request)
+                    if request.operation == "textlayer_text"
                     else native_textlayer.transform(request)
                     if request.operation == "textlayer_transform"
                     else native_textlayer.verify(request)
@@ -215,8 +218,7 @@ def main() -> None:
     except IsolationError as exc:
         _emit(WorkerFailure(code=exc.code, check=exc.context.get("check")))
     except CaptureError as exc:
-        detail = str(exc) if str(exc) in get_args(Detail) else None
-        _emit(WorkerFailure(code="INPUT_REJECTED", detail=detail))
+        _emit(rejection(exc))
     except MemoryError:
         _emit(WorkerFailure(code="RESOURCE_LIMIT"))
     except OSError as exc:
@@ -230,6 +232,13 @@ def main() -> None:
         # The worker ran and failed in its own code or a dependency (#185), unlike a signal
         # death that the parent sees. Only this fixed kind crosses the boundary, no text.
         _emit(WorkerFailure(code="WORKER_CRASH", failure="internal_error"))
+
+
+def rejection(error: CaptureError) -> WorkerFailure:
+    """The document is at fault, unless the message names a condition of the host."""
+    detail = str(error) if str(error) in get_args(Detail) else None
+    code = "OCR_UNAVAILABLE" if detail in HOST_CONDITIONS else "INPUT_REJECTED"
+    return WorkerFailure(code=code, detail=detail)
 
 
 def _emit(response: WorkerSuccess | WorkerFailure) -> None:

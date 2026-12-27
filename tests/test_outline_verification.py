@@ -18,9 +18,7 @@ from iceshelf_capture.feature_verification import (
 )
 from iceshelf_capture.models import Inventory, SourceDocument
 from iceshelf_capture.models_features import (
-    CatalogEntries,
     DocumentFeatures,
-    DocumentFeaturesV4,
     FeatureRemovalV1,
     FeatureReportV1,
 )
@@ -29,6 +27,7 @@ from iceshelf_capture.models_worker_features import PageGeometry
 from iceshelf_capture.publication import canonical_json, sha256
 from iceshelf_capture.resume import Run
 from iceshelf_capture.worker_protocol import EngineVersions, InventoryResult, TransformResult
+from tests.support_matrix_helpers import features_v4
 
 BOX = (0.0, 0.0, 100.0, 200.0)
 GEOMETRY = PageGeometry(
@@ -58,12 +57,7 @@ def evidence(outline=CHAPTERS, *, count=3, **features):
         inventory=Inventory(source=source, pages=()),
         page_digests=("c" * 64,) * count,
         engine_versions=VERSIONS,
-        features=DocumentFeaturesV4(
-            catalog=CatalogEntries(kinds=(), unknown_entries=0),
-            source=source,
-            outlines=outline is None or bool(outline),
-            **features,
-        ),
+        features=features_v4(source, outlines=outline is None or bool(outline), **features),
         geometry=(GEOMETRY,) * count,
         page_links=((),) * count,
         annotation_references=((),) * count,

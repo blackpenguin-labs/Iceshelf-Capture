@@ -125,7 +125,12 @@ scripts/build-handoff-wheel.sh <COMMIT> <EXISTING_OUTPUT_DIRECTORY>
 What the script enforces:
 
 - Resolves `<COMMIT>^{commit}` and sets `SOURCE_DATE_EPOCH` to the commit's Unix timestamp (`%ct`).
-- Pins `hatchling==1.33.0` as the build constraint.
+- Takes the build backend, `hatchling==1.33.0` and all that it needs, from
+  [scripts/build-backend.txt](../scripts/build-backend.txt) of `<COMMIT>`, each package with its
+  hash; a package that is missing there or has another hash ends the build. For a commit from
+  before this file existed, the script uses the file of the checkout and prints a warning.
+- Builds with Python 3.12.13 from uv. The named uv version is 0.12.23; with another one the script
+  prints a warning, and the comparison below shows whether the bytes are the same.
 - Exports the exact Git tree with `git archive`, builds the wheel twice in clean temporary
   directories via `uv build --wheel`, verifies that both runs produce a single wheel with the same
   file name, and fails unless `cmp` proves both wheels are byte-identical.
@@ -137,6 +142,11 @@ The resulting pure-Python wheel (`iceshelf_capture-<version>-py3-none-any.whl`) 
 `entry_points.txt`, `licenses/LICENSE`, `licenses/NOTICE`, `RECORD`). It bundles no third-party Python packages,
 native libraries, fonts, or OCR language models
 ([license inventory](native-licenses.md#handover-wheel-and-dependency-delivery)).
+
+Compare the SHA-256 with the summary of the CI job `handoff-wheel` for the same commit on `main`.
+The job runs the same script with the versions named above and keeps no wheel. If the two digests
+differ, do not hand the wheel over: build again with the named versions, and if the difference
+stays, find its cause first.
 
 Record the source commit, package version, wheel file name, and SHA-256 together in the
 [release record](#3-release-record-template-capture-side).
@@ -270,7 +280,7 @@ Every outcome below was verified against the current code (`journal.py`, `resume
 | **Completed run** (`COMPLETE` present), all artifact schemas known to older wheel (e.g. rolling back within `0.1.0a22`–`0.1.0a26`) | `run_status` reports `complete` (exit 0): `_verify_complete` checks `COMPLETE`, `plan.json`, `manifest.json`, `features.json`, output hashes, provenance, and journal evidence without comparing `engine_versions["smartpaper_capture"]` to installed `__version__`. `apply --resume` raises `RUN_COMPLETE`; fresh Apply raises `OUTPUT_EXISTS`. Host publication from the receipt stays valid. | No | None for the run itself; host continues from the verified receipt. |
 | **Completed run** (`COMPLETE` present), any artifact uses a newer `schema_version` unknown to older wheel (for example `feature-report/5` from `0.1.0a22+` read by `<=0.1.0a21`, or `plan/5`/`manifest/5` read by `<0.1.0a7`) | `_verify_complete` fails `ValidationError` on `_plans`, `_manifests`, `_receipts`, or `feature_status.report_adapter`: `run_status` reports **`blocked` (`complete_invalid`, exit 4)** even though the run on disk is intact. `apply --resume` calls `completed_error`, which sees `run_status != "complete"` and raises **`RUN_BLOCKED`** instead of `RUN_COMPLETE`. `textlayer_planning.source_run` also rejects with `RUN_BLOCKED`. | No | Do not assume the run is corrupt and do not publish from a `blocked` status under the older wheel. Verify/publish completed runs from that schema era before rolling back across a schema bump, or restore the retained newer wheel to verify and publish them. |
 | **Stored plan not yet applied** | `parse_plan` accepts `plan/1`–`plan/6` only if the older wheel includes that schema version; unknown schemas fail with `PLAN_INVALID`. For `plan/4`–`plan/6` or PDFs affected by later bug fixes (e.g. widened deskew drift check in `0.1.0a23`, inherited page boxes in `0.1.0a24`, single-precision raster sizing in `0.1.0a25`), the older wheel may reject previously accepted inputs with `OUTPUT_INVALID` or `DESKEW_REJECTED` without publishing `COMPLETE`. | No | Re-plan under the older wheel if a newer schema was emitted, or accept that inputs relying on the newer fix cannot run until rolled forward. |
-| **Recognition cache** (`iceshelf-capture recognize --store`) | Within `0.1.0a21`–`0.1.0a26`, `artifact-index/1` and `ocr-geometry/4` remain readable; entries produced under a different PDFium/Tesseract build are cache misses and are neither reused nor deleted (`recognition_cache.artifact_key`, `ArtifactStore.lookup`). Rolling back **before `0.1.0a21`** is not renderer-bound: give the older installation a **new, empty store path** ([runtime compatibility](compatibility.md#supported-window)). | Existing blobs stay intact | For rollbacks across `0.1.0a21`, configure a fresh empty store path. |
+| **Recognition cache** (`iceshelf-capture recognize --store`) | Within `0.1.0a21`–`0.1.0a26`, `artifact-index/1` and `ocr-geometry/4` remain readable; entries produced under a different PDFium/Tesseract build are cache misses and are neither reused nor deleted. The next version writes `ocr-geometry/5` (#74): each version misses the entries of the other once and recomputes them (`recognition_cache.artifact_key`, `ArtifactStore.lookup`). Rolling back **before `0.1.0a21`** is not renderer-bound: give the older installation a **new, empty store path** ([runtime compatibility](compatibility.md#supported-window)). | Existing blobs stay intact | For rollbacks across `0.1.0a21`, configure a fresh empty store path. |
 | **Spool intake** (`intake/1`, `intake-record/1`, `intake-ack/1`) | Schemas are unchanged across current releases; `IntakeRecord.smartpaper_capture` is informational metadata, not version-pinned on read. | No | Normal spool recovery applies. |
 | **Promoter / eSCL handover** (`promote-receipt/2`, `escl-devices/2`) | An older binary that only knows `promote-receipt/1` cannot parse `promote-receipt/2`: a leftover `.promoting.json` written as `/2` makes `Handover.recover` raise `CaptureError("Invalid promotion receipt.")` and blocks startup until resolved ([CLI guide](cli.md#scanner-promoter)). Similarly, `0.1.0a13` and earlier fail closed on `escl-devices/2` ([architecture](architecture.md#escl-request-queue-59)). | No | Roll back promoter/eSCL only with zero pending `.promoting.json` receipts, and ensure `escl-devices.json` matches the target wheel's supported schema. |
 | **Host API / CLI surface** | Rolling back removes symbols and commands introduced in the newer wheel (for example the `readiness` and `models_readiness` modules and the `readiness` command added in `0.1.0a26`, or `inspect_features`/`source_sha256` added in `0.1.0a22`). | — | Roll back the host revision alongside the wheel and verify with `scripts/check_consumer_imports.py`. |
@@ -312,8 +322,8 @@ still have an unfinished run or unreconciled artifacts:
    [recovery](recovery.md#a-run-directory-without-a-journal): pause new scan-lane job claims and
    reacquisition, and wait for every running host and Capture writer to exit or stop and fence them
    so no process can still write to a run directory or publish results. Do not decide to abandon a
-   run while any writer is still alive: `iceshelf-capture status` is read-only, takes no lock, and can report
-   `resumable` while an active writer is still progressing ([CLI guide](cli.md#status-and-resume)),
+   run while any writer is still alive: `iceshelf-capture status` is read-only, does not reserve the run, and reports
+   `resumable` (at times with the reason `writer_active`), never `blocked`, while an active writer is still progressing ([CLI guide](cli.md#status-and-resume)),
    so abandoning an active run can let the old writer complete and publish while the rollback starts
    the same job in a fresh directory.
 2. **Hold the host's exclusive job lease, recheck state, and decide per run before moving the
@@ -363,7 +373,8 @@ release_record:
     handover_wheel:
       file_name: "iceshelf_capture-<version>-py3-none-any.whl"
       sha256: "<sha256 from scripts/build-handoff-wheel.sh>"
-      build_tool: "scripts/build-handoff-wheel.sh (hatchling==1.33.0, SOURCE_DATE_EPOCH=commit time)"
+      ci_sha256: "<same sha256 from the summary of the CI job handoff-wheel, with its job ID>"
+      build_tool: "scripts/build-handoff-wheel.sh (scripts/build-backend.txt, uv 0.12.23, Python 3.12.13, SOURCE_DATE_EPOCH=commit time)"
     optional_extras_included: [] # e.g. [] for pilot; ["mail"] only if explicitly enabled
     ci_evidence:
       core_run_and_job_id: "<GitHub Actions run/job ID on source_commit>"

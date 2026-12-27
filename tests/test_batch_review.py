@@ -18,10 +18,10 @@ from iceshelf_capture.batch_execution import apply_batch_plan
 from iceshelf_capture.cli import app
 from iceshelf_capture.errors import CaptureError, IsolationError
 from iceshelf_capture.models_batch import ExcludeInstance
-from iceshelf_capture.models_features import CatalogEntries, DocumentFeaturesV4
 from iceshelf_capture.publication import canonical_json, sha256
 from iceshelf_capture.worker_protocol import InventoryResult, WorkerRequest
 from iceshelf_capture.worker_runner import inventory_snapshot_result
+from tests.support_matrix_helpers import features_v4
 
 
 def test_copy_growth_hits_file_limit(tmp_path, monkeypatch):
@@ -103,9 +103,7 @@ def test_unicode_oversize_is_rejected_before_mkdir(tmp_path, monkeypatch):
             inventory=item,
             annotation_references=((),) * len(item.pages),
             page_digests=("0" * 64,) * len(item.pages),
-            features=DocumentFeaturesV4(
-                source=item.source, catalog=CatalogEntries(kinds=(), unknown_entries=0)
-            ),
+            features=features_v4(item.source),
         )
 
     monkeypatch.setattr(batch_execution, "inventory_snapshot_result", inventoried)

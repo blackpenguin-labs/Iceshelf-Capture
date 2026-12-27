@@ -1,5 +1,7 @@
 """Per-page recognition reuse; caller holds the store workspace's writer lock."""
 
+from importlib.metadata import version
+
 from pydantic import ValidationError
 
 from iceshelf_capture.artifact_store import ArtifactKey, ArtifactStore
@@ -8,7 +10,13 @@ from iceshelf_capture.models_recognition import profile_digest
 from iceshelf_capture.publication import canonical_json, sha256
 
 
+def code_reader(profile) -> str | None:
+    """The version of the code reader a run of *profile* uses, or None if it reads no codes."""
+    return version("zxing-cpp") if profile.codes else None
+
+
 def artifact_key(digest, page, profile, engine, renderer):
+    reader = code_reader(profile)
     return ArtifactKey(
         input_sha256=digest,
         page_number=page,
@@ -20,8 +28,9 @@ def artifact_key(digest, page, profile, engine, renderer):
                     "profile": profile_digest(profile),
                     "engine": engine.model_dump(mode="json"),
                     "renderer": renderer.model_dump(mode="json"),
-                    "implementation": "ocr-geometry/4",
+                    "implementation": "ocr-geometry/5",
                 }
+                | ({"code_reader": reader} if reader else {})
             )
         ),
     )

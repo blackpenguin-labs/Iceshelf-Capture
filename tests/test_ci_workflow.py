@@ -124,6 +124,7 @@ def test_the_required_jobs_keep_their_names():
         "core-checks",
         "core-floors",
         "core",
+        "handoff-wheel",
         "isolation-preflight",
         "isolation-container",
     }

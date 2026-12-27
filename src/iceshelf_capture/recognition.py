@@ -23,7 +23,7 @@ from iceshelf_capture.models_recognition import RecognitionProfile, profile_dige
 from iceshelf_capture.ocr_limits import MAX_LINE_TEXT, MAX_LINES, MAX_PAGE_TEXT
 from iceshelf_capture.pdf_io import _snapshot
 from iceshelf_capture.publication import sha256
-from iceshelf_capture.recognition_cache import artifact_key, load_page, reusable
+from iceshelf_capture.recognition_cache import artifact_key, code_reader, load_page, reusable
 from iceshelf_capture.worker_protocol import RecognitionEngines, WorkerRequest, WorkerSuccess
 from iceshelf_capture.worker_runner import inventory_snapshot_result, run_worker, staged_job
 
@@ -160,6 +160,11 @@ def _check_ocr(result: ObservationSet, engine: Engine, profile=None) -> None:
             raise IsolationError("WORKER_PROTOCOL")
 
 
+def _check_reader(result: ObservationSet, reader: str | None) -> None:
+    if any(o.kind == "code" and o.engine.version != reader for o in result.observations):
+        raise IsolationError("WORKER_PROTOCOL")
+
+
 def recognize_pdf(
     path: Path,
     profile: RecognitionProfile,
@@ -217,6 +222,7 @@ def recognize_pdf(
                     try:
                         _check(result, digest, (page.page_number,), ref, profile_sha)
                         _check_ocr(result, engine, profile)
+                        _check_reader(result, code_reader(profile))
                         _check_shape(result, profile)
                     except IsolationError:
                         continue  # Untrusted local cache evidence is a miss, not a worker failure.

@@ -359,6 +359,38 @@ jobs:
           echo "xdist workers: $workers, shard: $ICESHELF_CAPTURE_TEST_SHARD"
           "$env/bin/python" -m pytest -n "$workers"
 
+  handoff-wheel:
+    # #78: the digest that a hand-over wheel built elsewhere is compared with. The commit time is
+    # part of the wheel, so every commit on main gets its own digest, a documentation change
+    # included; the job therefore does not wait for scope. The script builds twice and fails when
+    # the two wheels differ. Nothing is kept but the summary, and core does not need this job.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.23"
+          enable-cache: true
+      - name: Build the hand-over wheel twice and print its SHA-256
+        shell: bash
+        env:
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/handoff"
+          line=$(scripts/build-handoff-wheel.sh "$COMMIT" "$RUNNER_TEMP/handoff")
+          file=${line##*/}
+          {
+            echo "### Hand-over wheel"
+            echo "- commit: \`$COMMIT\`"
+            echo "- file: \`$file\`"
+            echo "- sha256: \`${line%% *}\`"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
   core:
     # The required check (#30). It runs no code of its own: it passes only when every strict
     # shard, core-checks, and every core-floors leg succeeded, or when scope succeeded and found

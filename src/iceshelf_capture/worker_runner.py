@@ -282,7 +282,7 @@ def _classify(raw: bytes, returncode: int, request: WorkerRequest) -> WorkerResp
             else RecognitionEngines
             if request.operation == "ocr_info"
             else Engine
-            if request.operation in ("textlayer_font", "textlayer_state")
+            if request.operation in ("textlayer_font", "textlayer_state", "textlayer_text")
             else PageImage
             if request.operation == "render_page_image"
             else ObservationSet

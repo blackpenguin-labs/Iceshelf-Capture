@@ -330,7 +330,7 @@ def test_cleanup_removes_exactly_this_hosts_unfinished_files(source, tmp_path):
 
 
 def test_a_run_directory_reserved_before_its_first_record_stops_for_the_operator(source, tmp_path):
-    """The same journal-less directory is visible before and after the writer dies (#196)."""
+    """A journal-less directory is busy while its writer lives, blocked after it dies (#196)."""
     workdir = tmp_path / "host"
     workdir.mkdir()
     original = sha256(source.read_bytes())
@@ -353,7 +353,7 @@ def test_a_run_directory_reserved_before_its_first_record_stops_for_the_operator
             assert (run / ".spcap" / "lock").stat().st_size == 0
             before = snapshot(workdir)
             state = run_status(run)
-            assert (state.state, state.reason) == ("blocked", "journal_missing")
+            assert (state.state, state.reason) == ("resumable", "writer_active")
             for _ in range(2):
                 denied = launch(source, workdir)
                 assert denied.returncode == 1

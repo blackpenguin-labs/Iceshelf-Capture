@@ -29,6 +29,7 @@ from iceshelf_capture.models_textlayer import (
     TextLayerPlanV4,
     TextLine,
 )
+from iceshelf_capture.ocr_limits import OVERFLOW
 from iceshelf_capture.publication import canonical_json, sha256
 from iceshelf_capture.status import MAX_JSON_BYTES, run_status
 from iceshelf_capture.textlayer_stream import alphabet, program
@@ -39,6 +40,14 @@ from iceshelf_capture.worker_runner import (
     staged_batch_job,
     staged_job,
 )
+
+# Room for the other fields of a worker request, as in Apply's own check of its requests.
+REQUEST_OVERHEAD = 2048
+# Planned pages that one worker checks. Reading text back costs about 20 microseconds of its 30
+# CPU seconds for each character, so this leaves room for a host that is four times slower. A page
+# with the most characters that recognition writes (``ocr_limits``) fits when they are printable
+# characters of the BMP.
+CHECK_BYTES = 256 * 1024
 
 
 def digest_plan(plan: TextLayerPlan | TextLayerPlanV4) -> str:
@@ -216,6 +225,50 @@ def observations(paths, manifest, profiles):
     return tuple(bindings), by_page
 
 
+def _unverifiable(data, output, font_sha256, mode, remaining) -> dict[str, str]:
+    """The pages whose text Apply's own check would refuse, with the reason to skip them.
+
+    The pages go to the worker in as many requests as their text needs. A page that alone is
+    too large for one is not checked.
+    """
+    refused: dict[str, str] = {}
+    batches: list[list] = [[]]
+    empty = output.model_copy(update={"pages": ()})
+    space = remaining().request_bytes - REQUEST_OVERHEAD - len(empty.model_dump_json().encode())
+    space = min(space, CHECK_BYTES)
+    used = 0
+    for page in output.pages:
+        if page.decision == "skip":
+            continue
+        size = len(page.model_dump_json().encode()) + 1
+        if size > space:
+            refused[str(page.page_number)] = "unverifiable_text"
+            continue
+        if used + size > space:
+            batches.append([])
+            used = 0
+        batches[-1].append(page)
+        used += size
+    if not batches[0]:
+        return refused
+    with staged_job(data) as (path, _):
+        for batch in batches:
+            result = run_worker(
+                WorkerRequest(
+                    operation="textlayer_text",
+                    input_path=str(path),
+                    layer_output=output.model_copy(update={"pages": tuple(batch)}),
+                    font_sha256=font_sha256,
+                ),
+                mode=mode,
+                limits=remaining(),
+            ).result
+            if not isinstance(result, Engine) or result.name != "textlayer-text":
+                raise CaptureError("Missing text-layer text check.")
+            refused.update(result.parameters)
+    return refused
+
+
 def create_textlayer_plan(
     run_dir: Path,
     observation_paths,
@@ -268,6 +321,7 @@ def create_textlayer_plan(
         )
     if not isinstance(response.result, Engine):
         raise CaptureError("Missing glyphless font provenance.")
+    font_sha256 = response.result.parameters["sha256"]
     inputs = {item.input_id: item.source for item in manifest.inputs}
     outputs = []
     for index, (output, data) in enumerate(zip(manifest.outputs, snapshots, strict=True), 1):
@@ -319,8 +373,8 @@ def create_textlayer_plan(
                     reason = "no_text"
                 elif reason == "ocr" and confidence < threshold:
                     reason = "low_confidence"
-                if reason == "ocr" and str(number) in state.parameters:
-                    reason = "unbalanced_graphics_state"
+                if reason == "ocr":
+                    reason = state.parameters.get(str(number), reason)
                 if reason == "ocr":
                     decision = "add"
                     # On a deskewed page the ink moved through the deskew matrix, so the
@@ -363,9 +417,32 @@ def create_textlayer_plan(
                     line_count=len(selected),
                     ocr_confidence=confidence,
                     min_confidence=threshold,
+                    ocr_truncated=True if records and OVERFLOW in records[0].review else None,
                     **({"deskew": _page_record(mapped)} if deskewed else {}),
                 )
             )
+        planned = output_model(
+            source_file=output.file_name,
+            source_sha256=output.sha256,
+            derivative_file=None,
+            pages=tuple(pages),
+        )
+        refused = _unverifiable(
+            data, planned, response.result.parameters["sha256"], mode, remaining
+        )
+        pages = [
+            page.model_copy(
+                update={
+                    "decision": "skip",
+                    "reason": refused[str(page.page_number)],
+                    "lines": (),
+                    "line_count": 0,
+                }
+            )
+            if str(page.page_number) in refused
+            else page
+            for page in pages
+        ]
         codes = alphabet(pages)
         pages = tuple(
             page_model.model_validate(
@@ -389,7 +466,7 @@ def create_textlayer_plan(
     plan = plan_model(
         run=binding,
         observations=bound,
-        font_sha256=response.result.parameters["sha256"],
+        font_sha256=font_sha256,
         outputs=tuple(outputs),
         plan_digest="0" * 64,
     )

@@ -29,6 +29,7 @@ from iceshelf_capture.models_readiness import MAX_OCR_LANGUAGES, ReadinessProbe
 from iceshelf_capture.models_recognition import Language, RecognitionProfile
 from iceshelf_capture.models_textlayer import LayerOutput, LayerOutputV4
 from iceshelf_capture.models_worker_features import PageGeometry, PageLinks
+from iceshelf_capture.ocr_data import HOST_CONDITIONS
 
 # Only these application-owned, fixed messages may cross the process boundary.
 Detail = Literal[
@@ -83,6 +84,7 @@ class WorkerRequest(Record):
         "ocr_info",
         "textlayer_font",
         "textlayer_state",
+        "textlayer_text",
         "textlayer_transform",
         "textlayer_verify",
         "deskew_check",
@@ -132,13 +134,15 @@ class WorkerRequest(Record):
                 raise ValueError("Page image rendering requires parameters.")
         elif self.page_image is not None:
             raise ValueError("Unexpected page image parameters.")
-        if self.operation in ("textlayer_transform", "textlayer_verify"):
+        if self.operation in ("textlayer_text", "textlayer_transform", "textlayer_verify"):
             if self.layer_output is None or self.font_sha256 is None:
                 raise ValueError("Text layer requires its output plan and font hash.")
             if self.operation == "textlayer_transform":
                 if self.output_path is None or self.input_paths:
                     raise ValueError("Text layer transformation requires one output.")
-            elif len(self.input_paths) != 2 or self.input_path != self.input_paths[0]:
+            elif self.operation == "textlayer_verify" and (
+                len(self.input_paths) != 2 or self.input_path != self.input_paths[0]
+            ):
                 raise ValueError("Text layer verification requires source and derivative.")
         elif self.layer_output is not None or self.font_sha256 is not None:
             raise ValueError("Unexpected text layer fields.")
@@ -431,8 +435,10 @@ class WorkerFailure(Record):
 
     @model_validator(mode="after")
     def valid_detail(self) -> "WorkerFailure":
-        if self.detail is not None and self.code != "INPUT_REJECTED":
-            raise ValueError("Only input rejections have details.")
+        if (self.code == "OCR_UNAVAILABLE") != (self.detail in HOST_CONDITIONS):
+            raise ValueError("Exactly the OCR prerequisites of the host have their own code.")
+        if self.detail is not None and self.code not in ("INPUT_REJECTED", "OCR_UNAVAILABLE"):
+            raise ValueError("Only rejections have details.")
         if self.failure is not None and self.code != "WORKER_CRASH":
             raise ValueError("Only worker crashes have a failure kind.")
         if (self.check is None) == (self.code == "OUTPUT_INVALID"):

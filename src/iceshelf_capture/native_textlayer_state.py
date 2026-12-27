@@ -8,6 +8,7 @@ import pikepdf
 from iceshelf_capture.artifact_store import _read
 from iceshelf_capture.errors import output_invalid
 from iceshelf_capture.native_ops import _open
+from iceshelf_capture.textlayer_stream import FONT_NAME
 from iceshelf_capture.worker_protocol import Engine
 
 # Matches of one line text on a page; bounds the search over repeated short texts.
@@ -42,6 +43,19 @@ def balanced(page):
     return depth == 0 and not text
 
 
+def page_state(page):
+    """Why Apply could not add the text layer to this page as it is, or None."""
+    if not balanced(page):
+        return "unbalanced_graphics_state"
+    return "reserved_font_resource" if font_name_taken(page) else None
+
+
+def font_name_taken(page):
+    """The page already has a font resource under the name of the text layer's font."""
+    resources = page.obj.get("/Resources", pikepdf.Dictionary())
+    return FONT_NAME in resources.get("/Font", pikepdf.Dictionary())
+
+
 def inventory_state(request):
     data = _read(Path(request.input_path), request.limits.file_size_bytes)
     with _open(data) as pdf:
@@ -49,9 +63,9 @@ def inventory_state(request):
             name="textlayer-state",
             version="1",
             parameters={
-                str(i): "unbalanced_graphics_state"
+                str(i): reason
                 for i, p in enumerate(pdf.pages, 1)
-                if not balanced(p)
+                if (reason := page_state(p)) is not None
             },
         )
 

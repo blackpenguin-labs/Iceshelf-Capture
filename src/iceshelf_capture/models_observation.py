@@ -12,6 +12,7 @@ from pydantic import Field, StringConstraints, model_validator
 
 from iceshelf_capture.geometry import Point, RasterGeometry
 from iceshelf_capture.models import Record
+from iceshelf_capture.ocr_limits import MAX_PAGE_TEXT
 
 Text = Annotated[str, StringConstraints(max_length=65536)]
 Name = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,127}$")]
@@ -69,11 +70,15 @@ class OrientationReading(Record):
     crosswise_characters: int = Field(ge=0)
     # Mean OCR confidence of the upright lines, weighted by their letters and digits.
     confidence: Annotated[float, Field(ge=0, le=1)] | None
+    # OCR hit its output bound, so the measurements cover only a part of the page.
+    truncated: bool = False
 
     @model_validator(mode="after")
     def _measured(self) -> "OrientationReading":
         if (self.confidence is None) != (self.characters == 0):
             raise ValueError("A reading has a confidence exactly when it has characters.")
+        if self.characters + self.crosswise_characters > MAX_PAGE_TEXT:
+            raise ValueError("A reading exceeds the text bound of one OCR pass.")
         return self
 
 

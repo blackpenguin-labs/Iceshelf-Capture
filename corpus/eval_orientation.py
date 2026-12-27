@@ -84,6 +84,16 @@ def compared_scan(seed, root):
     return path
 
 
+def judged(kind, expected, osd, turn):
+    """The wrong turns of the certain OSD result and of the comparison, each on its own.
+
+    The comparison profile never applies the OSD result, so an OSD error is no error of the
+    comparison. No direction can be proved on a control page: the comparison leaves it alone.
+    """
+    allowed = (None,) if kind in CONTROLS else (None, expected)
+    return {"wrong_osd": osd not in (None, expected), "wrong": turn not in allowed}
+
+
 def compared(seed, path):
     """One row per page of a compared scan."""
     result = recognize_pdf(path, COMPARISON)
@@ -94,8 +104,6 @@ def compared(seed, path):
         certain = item.orientation_confidence is not None and item.orientation_confidence >= CERTAIN
         osd = item.orientation_degrees if certain else None
         expected = -90 * (index % 4) % 360
-        # No direction can be proved on a control page: the comparison must leave it alone.
-        allowed = (None,) if kind in CONTROLS else (None, expected)
         rows.append(
             {
                 "kind": kind,
@@ -104,7 +112,7 @@ def compared(seed, path):
                 "osd_confidence": item.orientation_confidence,
                 "certain_osd_cw": osd,
                 "comparison_cw": turn,
-                "wrong": osd not in (None, expected) or turn not in allowed,
+                **judged(kind, expected, osd, turn),
             }
         )
     return rows
@@ -127,6 +135,8 @@ def evaluate_comparison(seeds=SEEDS):
             for own in [[row for row in rows if row["kind"] == kind]]
         },
         "wrong_turns": [row for row in rows if row["wrong"]],
+        # Reported only: OSD has its own acceptance pages above.
+        "wrong_osd_results": [row for row in rows if row["wrong_osd"]],
     }
 
 

@@ -3,18 +3,12 @@
 from iceshelf_capture.errors import CaptureError
 from iceshelf_capture.models_proposal import ProposalAction, ProposalNotice, ProposalReview
 from iceshelf_capture.orientation_comparison import correction
+from iceshelf_capture.recognition_geometry import check_stored_comparison
 
 
 def propose_orientation(obs, page, human, pid, profile, actions, review, notices):
-    items = (
-        tuple(
-            o
-            for o in obs.observations
-            if o.kind == "orientation" and o.source_page_id == page.page_id
-        )
-        if obs
-        else ()
-    )
+    found = tuple(o for o in obs.observations if o.source_page_id == page.page_id) if obs else ()
+    items = tuple(o for o in found if o.kind == "orientation")
     rules = profile.geometry
     if not rules or not rules.orientation:
         if items:
@@ -24,12 +18,8 @@ def propose_orientation(obs, page, human, pid, profile, actions, review, notices
         review.append(ProposalReview(reason="uncertain_orientation", source_page_id=pid))
         return human
     item = items[0]
-    try:
-        degrees = correction(item, rules)
-    except ValueError:
-        raise CaptureError(
-            "Orientation evidence contradicts its comparison or the profile."
-        ) from None
+    check_stored_comparison(found, profile)
+    degrees = correction(item, rules)
     if item.review or degrees is None:
         finding = ProposalReview if item.orientation_degrees in (90, 180, 270) else ProposalNotice
         target = review if item.orientation_degrees in (90, 180, 270) else notices

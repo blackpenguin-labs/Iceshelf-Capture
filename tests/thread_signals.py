@@ -19,7 +19,11 @@ def thread_status(pid):
             text = Path(f"/proc/{pid}/task/{name}/status").read_text()
         except (FileNotFoundError, ProcessLookupError):
             continue
-        found[int(name)] = dict(line.split(":\t", 1) for line in text.splitlines() if ":\t" in line)
+        fields = dict(line.split(":\t", 1) for line in text.splitlines() if ":\t" in line)
+        # A thread that the kernel is releasing can still be read once: it reports no threads and
+        # empty signal sets, whatever it blocked or had pending.
+        if int(fields["Threads"]):
+            found[int(name)] = fields
     return found
 
 

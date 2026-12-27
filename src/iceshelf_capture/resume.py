@@ -7,7 +7,7 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from iceshelf_capture import __version__
-from iceshelf_capture.artifact_store import unexpected_control_entry
+from iceshelf_capture.artifact_store import ArtifactStore, unexpected_control_entry
 from iceshelf_capture.errors import CaptureError, IsolationError, output_invalid
 from iceshelf_capture.journal import (
     LOCK_NAME,
@@ -37,6 +37,12 @@ def fault_point(name: str) -> None:
         os.kill(os.getpid(), signal.SIGKILL)
 
 
+def _state(directory: Path) -> str:
+    from iceshelf_capture.status import run_status  # status builds on this module's peers
+
+    return run_status(directory).state
+
+
 def completed_error(directory: Path) -> CaptureError:
     """The refusal to resume a run that has a receipt or a recorded completion.
 
@@ -44,9 +50,7 @@ def completed_error(directory: Path) -> CaptureError:
     read-only status check verifies the run. Completion evidence that is missing or
     inconsistent is ``RUN_BLOCKED``. The text is the same; resume never rewrites either.
     """
-    from iceshelf_capture.status import run_status  # status builds on this module's peers
-
-    verified = run_status(directory).state == "complete"
+    verified = _state(directory) == "complete"
     return CaptureError(
         "Resume blocked: the run is already complete.",
         code="RUN_COMPLETE" if verified else "RUN_BLOCKED",
@@ -222,10 +226,15 @@ def _refuse_blocked(output_dir: Path) -> None:
     if (output_dir / "COMPLETE").exists() or state.completed is not None:
         raise completed_error(output_dir)
     try:
+        ArtifactStore(output_dir).inspect()  # status also reads every blob; a missing one is fine
         unexpected = unexpected_control_entry(output_dir)
     except CaptureError:
         raise CaptureError(
             "Resume blocked: the artifact index is invalid.", code="RUN_BLOCKED"
+        ) from None
+    except OSError:
+        raise CaptureError(
+            "Resume blocked: the control directory cannot be read.", code="RUN_BLOCKED"
         ) from None
     if unexpected:
         raise CaptureError(
@@ -247,9 +256,12 @@ def resume_lock(output_dir: Path, resume: bool):
     # Do not create control files for a missing journal.
     if not (control / "journal.jsonl").is_file():
         raise CaptureError("Resume blocked: the run journal is missing.", code="RUN_BLOCKED")
-    # Taking the lock creates a missing lock file, which would already change a blocked run.
+    # Taking the lock creates a missing lock file, which would already change a blocked run. No
+    # crash of Apply leaves such a run, so the complete status check decides here.
     if not os.path.lexists(control / LOCK_NAME):
         _refuse_blocked(output_dir)
+        if _state(output_dir) == "blocked":
+            raise CaptureError("Resume blocked: status reports a blocked run.", code="RUN_BLOCKED")
     with writer_lock(output_dir):
         _refuse_blocked(output_dir)
         yield

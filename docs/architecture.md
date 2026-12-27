@@ -503,13 +503,15 @@ start a new run instead.
 
 A fresh run reserves the directory exclusively, then holds the writer lock throughout execution.
 A resumed run rejects a symlinked output-directory root before taking the lock. It takes
-that lock before journal reading and inventory, so a second writer fails fast. `apply_plan(..., resume=True)`, `apply_batch_plan(..., resume=True)`, or
+that lock before journal reading and inventory, so a second writer fails fast. Only when the
+lock file is missing does it first read the run and refuse one that `status` calls `blocked`,
+because taking the lock would create the file. `apply_plan(..., resume=True)`, `apply_batch_plan(..., resume=True)`, or
 `iceshelf-capture apply ... --resume` explicitly opts into reuse. Without it an existing directory is
 still rejected. Resume preflight rejects missing/invalid journals,
 completion evidence, changed schema/digest/ordered sources, engine/isolation/limits mismatch,
 missing/changed published files, unexplained output files, and the entries inside `.spcap/` that
-block a run for `status`: an unknown entry or blob, a symlink, an invalid artifact index, or a
-lock that is not a regular file (#56, `RUN_BLOCKED`). No results, journal entries,
+block a run for `status`: an unknown entry or blob, a blob that cannot be read, a symlink, an
+invalid artifact index, or a lock that is not a regular file (#56, `RUN_BLOCKED`). No results, journal entries,
 or leftovers are changed by these blocked cases. `.spcap/` is reserved control state;
 only regular non-symlink `<artifact>.tmp` files for expected artifact names are allowed leftovers.
 They are removed after preflight and verification of published PDFs succeeds, even without a

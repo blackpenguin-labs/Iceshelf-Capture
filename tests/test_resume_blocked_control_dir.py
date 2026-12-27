@@ -1,5 +1,6 @@
 """A run that status reports as blocked is rejected by resume and stays unchanged."""
 
+import errno
 import os
 import shutil
 import signal
@@ -8,6 +9,7 @@ import pytest
 from resume_helpers import cli, setup_run
 from test_textlayer import layer_run  # noqa: F401  (module fixture)
 
+from iceshelf_capture.artifact_store import ArtifactKey, ArtifactStore
 from iceshelf_capture.batch_execution import apply_batch_plan
 from iceshelf_capture.errors import CaptureError, IsolationError
 from iceshelf_capture.execution import apply_plan
@@ -123,10 +125,53 @@ def test_resume_rejects_a_blocked_run_and_changes_nothing(interrupted, run, tmp_
     assert _listing(run) == before
 
 
-def test_a_missing_lock_file_is_not_created_in_a_blocked_run(interrupted, run, tmp_path):
+def _extra_output(run, scratch):
+    (run / "foreign.txt").write_bytes(b"x")
+
+
+def _changed_output(run, scratch):
+    (run / "plan.json").write_bytes(b"{}")
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [_extra_file, _extra_output, _changed_output],
+    ids=lambda f: f.__name__.strip("_"),
+)
+def test_a_missing_lock_file_is_not_created_in_a_blocked_run(interrupted, run, tmp_path, mutate):
     (run / ".spcap" / "lock").unlink()
-    _extra_file(run, tmp_path)
+    mutate(run, tmp_path)
     assert run_status(run).state == "blocked"
+    before = _listing(run)
+    assert _resume(*interrupted[:2], run) == "RUN_BLOCKED"
+    assert _listing(run) == before
+
+
+def test_a_missing_lock_file_does_not_block_a_resumable_run(interrupted, run):
+    (run / ".spcap" / "lock").unlink()
+    assert run_status(run).state == "resumable"
+    assert _resume(*interrupted[:2], run) == "SUCCESS"
+    assert run_status(run).state == "complete"
+
+
+def test_an_unreadable_artifact_blob_blocks_resume_like_status(interrupted, run, monkeypatch):
+    # Permission bits do not bind root, so the refused read is simulated in the store.
+    store = ArtifactStore(run)
+    key = ArtifactKey(
+        input_sha256="0" * 64,
+        page_number=1,
+        operation="test",
+        engine_version="1",
+        params_digest="0" * 64,
+    )
+    store.append(key, store.put(b"blob"))
+    assert run_status(run).state == "resumable"
+
+    def refused(self, sha256):
+        raise PermissionError(errno.EACCES, "refused")
+
+    monkeypatch.setattr(ArtifactStore, "get", refused)
+    assert run_status(run).reason == "io_error"
     before = _listing(run)
     assert _resume(*interrupted[:2], run) == "RUN_BLOCKED"
     assert _listing(run) == before

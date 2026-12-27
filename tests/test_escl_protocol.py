@@ -151,7 +151,7 @@ def test_traversal_job_paths_rejected(monkeypatch, path, source):
     if source == "Location":
 
         @contextmanager
-        def request(*args, **kwargs):
+        def request(*args):
             yield SimpleNamespace(status=201, getheader=lambda _: path)
 
         monkeypatch.setattr(client, "request", request)

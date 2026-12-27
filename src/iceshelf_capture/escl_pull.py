@@ -14,13 +14,10 @@ from iceshelf_capture.escl_protocol import (
     A4_REGION,
     ADF_FAULTS,
     ADF_SAFE,
-    JOB_MAY_REMAIN,
     TERMINAL,
     Client,
-    Interrupted,
     ProtocolError,
     ScanRegion,
-    StopSignals,
     scan_settings,
     start_helper_thread,
 )
@@ -127,13 +124,9 @@ class Evidence:
         except Exception as exc:
             self.errors.append(exc)
 
-    def end_polling(self):
-        self.stop.set()
-        if self.thread.ident is not None:
-            self.thread.join()
-
     def finish(self):
-        self.end_polling()
+        self.stop.set()
+        self.thread.join()
         if self.errors:
             raise self.errors[0]
         deadline = time.monotonic() + self.client.timeout
@@ -273,43 +266,34 @@ def pull_job(
     initial = client.status()
     if initial.state != "Idle" or initial.adf_state != "ScannerAdfLoaded":
         return EsclReport(outcome="refused", reason="precheck", adf_states=(initial.adf_state,))
+    job = client.create(settings)
+    evidence = Evidence(client, job, poll_interval)
+    evidence.adf.append(initial.adf_state)
     sizes: list[int] = []
-    error = reason = downloaded = stopped = job = None
+    error = None
+    reason = None
+    downloaded = None
     try:
-        # The device may hold a job from here on. A stop signal takes effect while the documents
-        # are fetched, or else after the DELETE; never between the job and its DELETE.
-        with StopSignals() as signals:
-            job = client.create(settings, waiting=signals.allowed)
-            evidence = Evidence(client, job, poll_interval)
-            evidence.adf.append(initial.adf_state)
-            try:
-                with signals.allowed():
-                    start_helper_thread(evidence.thread)
-                    downloaded = download(client, job, staging, sizes)
-                    evidence.finish()
-            except Interrupted as exc:
-                stopped = exc
-            except (CaptureError, OSError) as exc:
-                error = describe(exc)
-                if isinstance(exc, TooLarge):
-                    reason = "too_large"
-                elif isinstance(exc, DocumentCount):
-                    reason = "document_count"
-                else:
-                    reason = "transport_error"
-            finally:
-                evidence.end_polling()
-                try:
-                    client.delete(job)
-                except (CaptureError, OSError) as exc:
-                    error = describe(exc)
-                    reason = reason or "transport_error"
-    except Interrupted as exc:
-        if job is None:
-            if JOB_MAY_REMAIN in str(exc.__context__):  # what create raised before
-                raise Interrupted(f"{exc} {JOB_MAY_REMAIN}") from None
-            raise
-        stopped = exc
+        start_helper_thread(evidence.thread)
+        downloaded = download(client, job, staging, sizes)
+        evidence.finish()
+    except (CaptureError, OSError) as exc:
+        error = describe(exc)
+        if isinstance(exc, TooLarge):
+            reason = "too_large"
+        elif isinstance(exc, DocumentCount):
+            reason = "document_count"
+        else:
+            reason = "transport_error"
+    finally:
+        evidence.stop.set()
+        if evidence.thread.ident is not None:
+            evidence.thread.join()
+        try:
+            client.delete(job)
+        except (CaptureError, OSError) as exc:
+            error = describe(exc)
+            reason = reason or "transport_error"
     listed = sorted(name for name in list_directory(staging) if not name.startswith("."))
     names = listed
     if downloaded is not None:
@@ -319,8 +303,6 @@ def pull_job(
         else:
             # Only this job's completed downloads may supply acceptance evidence.
             names = downloaded
-    if stopped is not None:  # outranks what else went wrong with the job
-        error, reason = describe(stopped), "transport_error"
     receipt = detail = None
     quarantined = []
     try:
@@ -339,10 +321,7 @@ def pull_job(
         # `interrupted`. Nothing is handed over.
         reason, error = "inspect_unavailable", exc.code
     except (CaptureError, OSError) as exc:
-        failure = f"Document handover or quarantine failed: {describe(exc)}"
-        if stopped is not None:
-            failure = f"{describe(stopped)} {failure}"
-        raise ProtocolError(failure) from exc
+        raise ProtocolError(f"Document handover or quarantine failed: {describe(exc)}") from exc
     final = evidence.jobs[-1] if evidence.jobs else None
     if reason in {"transport_error", "inspect_unavailable"}:
         outcome = "failed"

@@ -1309,20 +1309,12 @@ stays network-free.
   budget, and there is no cross-job quota: the next job starts with a fresh budget. Sizing: ADR
   0004 records 0.57–0.67 MB per page, so a 50-sheet duplex stack of 100 pages is about 57–67 MB
   in one PDF, under the 128 MiB budget, which equals the single-input limit; wait (bounded) for a
-  terminal `JobState`; send `DELETE` (404 tolerated) for every job whose URL passed validation,
-  also on errors, `SIGTERM`, and `SIGINT`. When the device may have accepted a job but its URL is
-  unknown (create timed out, unusable `Location`), no `DELETE` is possible, and the error message
-  ends with `The scan job may remain on the device.`
-  From the create request to the `DELETE`, `SIGINT` and `SIGTERM` are blocked except while the
-  documents are fetched and during the pause before another create attempt, so a signal can
-  neither lose a job the device has just created nor repeat or cut short its `DELETE`. A blocked
-  signal takes effect afterwards, and the report is then `failed` whatever else went wrong.
-  A stop signal sent to the process ends the fetching at once, also while the device holds
+  terminal `JobState`; always send `DELETE` (404 tolerated), also on errors, `SIGTERM`, and
+  `SIGINT`. A stop signal sent to the process ends the job at once, also while the device holds
   `NextDocument`: the helper threads (the status poller and every request's deadline timer)
   start with `SIGINT` and `SIGTERM` blocked, so the kernel delivers them only to the main thread,
-  whose handler interrupts the blocking read. The poller first ends the status request that is
-  under way, so that no status is read after the `DELETE`. Both are bounded by `--timeout` per
-  attempt, not by `--document-timeout` (#210); the time to resolve a host name is up to the system.
+  whose handler interrupts the blocking read. The `DELETE` that follows is bounded by `--timeout`, not by
+  `--document-timeout` (#210).
 - **Acceptance gate.** The names that `download()` completed are the job's document evidence and
   are cross-checked against a rewound listing of `STATE/downloads` before the hand-over (#101).
   Hand over only if `JobState` is `Completed`, exactly one document arrived,

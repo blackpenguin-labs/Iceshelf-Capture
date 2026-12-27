@@ -50,11 +50,10 @@ from iceshelf_capture.native_ocr import classify
 from iceshelf_capture.native_ops import (
     _inventory,
     _open,
-    content_streams,
-    crop_box,
     page_digest,
     wrapped_page_digest,
 )
+from iceshelf_capture.native_page_values import content_streams, crop_box, media_box
 from iceshelf_capture.native_raster import (
     PageBoxes,
     RasterBudget,
@@ -92,8 +91,7 @@ def _visible_bounds(page: pikepdf.Page) -> tuple[float, float, float, float]:
     anchored at the declared CropBox, which the P wrapper, the manifest provenance, and
     ``native_ops.wrap_deskew`` all reproduce from that box.
     """
-    media = tuple(float(value) for value in page.mediabox)
-    return visible_crop_box(media, crop_box(page))
+    return visible_crop_box(media_box(page), crop_box(page))
 
 
 def _fit_visible_scale(
@@ -443,7 +441,7 @@ def _verify_page(
     digest = hashlib.sha256()
     for content in contents[1:-1]:
         digest.update(content.read_bytes())
-    digest.update(canonical_json([float(value) for value in derivative_page.mediabox]))
+    digest.update(canonical_json(media_box(derivative_page)))
     if digest.hexdigest() != page_digest(source_page):
         raise output_invalid("deskew_wrapper")
     # Everything else that determines the rendered page must match the source page:

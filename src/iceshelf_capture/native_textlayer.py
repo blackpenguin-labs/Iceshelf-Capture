@@ -8,6 +8,7 @@ import pypdfium2 as pdfium
 
 from iceshelf_capture.errors import CaptureError, output_invalid
 from iceshelf_capture.native_ops import _open, _save, page_digest
+from iceshelf_capture.native_page_values import content_streams
 from iceshelf_capture.native_textlayer_preservation import check_catalog, check_preserved, same
 from iceshelf_capture.native_textlayer_state import balanced, placement_error
 from iceshelf_capture.ocr_data import TESSDATA_PATHS
@@ -103,11 +104,6 @@ def make_font(pdf, codes, data):
     )
 
 
-def streams(page):
-    contents = page.obj.get("/Contents", ())
-    return [contents] if isinstance(contents, pikepdf.Stream) else list(contents)
-
-
 def check_source(pdf, output, data):
     if sha256(data) != output.source_sha256 or len(pdf.pages) != len(output.pages):
         raise output_invalid("textlayer_source")
@@ -148,7 +144,7 @@ def transform(request):
             if sha256(content) != planned.stream_sha256:
                 raise output_invalid("textlayer_program")
             page.obj["/Contents"] = pikepdf.Array(
-                [pdf.make_stream(b"q\n"), *streams(page), pdf.make_stream(content)]
+                [pdf.make_stream(b"q\n"), *content_streams(page), pdf.make_stream(content)]
             )
         _save(pdf, request.output_path)
     return versions()
@@ -191,8 +187,8 @@ def verify(request):
                 continue
             if not same(page.obj.Resources.Font[FONT_NAME], expected_font):
                 raise output_invalid("textlayer_structure")
-            contents = streams(page)
-            old = streams(before)
+            contents = content_streams(page)
+            old = content_streams(before)
             if (
                 len(contents) != len(old) + 2
                 or contents[0].read_bytes() != b"q\n"

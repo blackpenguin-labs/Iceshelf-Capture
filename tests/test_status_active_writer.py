@@ -1,0 +1,176 @@
+"""Status while a writer is active: never a terminal answer except a proven ``complete`` (#77)."""
+
+import fcntl
+import os
+import shutil
+from contextlib import nullcontext
+
+import pytest
+from batch_helpers import make_input, make_plan
+
+from iceshelf_capture import journal, status
+from iceshelf_capture.batch_execution import apply_batch_plan
+from iceshelf_capture.journal import LOCK_NAME, journal_path
+from iceshelf_capture.status import run_status
+
+
+class Paused:
+    """One Apply, stopped after every file-system step while it holds the run lock."""
+
+    def __init__(self, root):
+        self.output, self.copies, self.seen = root / "run", [], []
+        sources = [make_input(root / f"{name}.pdf", name, 1) for name in "ab"]
+        plan = make_plan(sources, [[(1, 1, 0, False)], [(2, 1, 0, False)]])
+        self.inside = False
+        with pytest.MonkeyPatch.context() as patch:
+            for name in ("open", "write", "link", "unlink", "close"):
+                patch.setattr(os, name, self.stopping(getattr(os, name)))
+            apply_batch_plan(plan, sources, self.output)
+        self.copies.append(shutil.copytree(self.output, root / "finished"))
+        self.root = root
+
+    def stopping(self, function):
+        def stopped(*args, **kwargs):
+            result = function(*args, **kwargs)
+            if not self.inside:
+                self.inside = True
+                try:
+                    if not journal.writer_active(self.output):
+                        return result
+                    copy = self.output.parent / f"step-{len(self.copies):03}"
+                    self.copies.append(shutil.copytree(self.output, copy))
+                    self.seen.append(run_status(self.output))
+                    assert {p.name for p in self.output.rglob("*")} == {
+                        p.name for p in copy.rglob("*")
+                    }
+                finally:
+                    self.inside = False
+            return result
+
+        return stopped
+
+
+@pytest.fixture(scope="module")
+def paused(tmp_path_factory):
+    return Paused(tmp_path_factory.mktemp("paused"))
+
+
+def replay(copy, live):
+    """Bring the live run to a later step of the writer; its lock file stays the same file."""
+    names = {p.relative_to(copy) for p in copy.rglob("*") if p.is_file()}
+    for path in [p for p in live.rglob("*") if p.is_file()]:
+        if path.relative_to(live) not in names:
+            path.unlink()
+    for name in names:
+        if name.name != LOCK_NAME:
+            (live / name).write_bytes((copy / name).read_bytes())
+
+
+def test_a_paused_writer_never_looks_blocked(paused):
+    assert len(paused.seen) > 50
+    assert {(s.state, s.reason) for s in paused.seen} == {
+        ("resumable", "writer_active"),
+        ("resumable", None),
+        ("complete", None),
+    }
+    assert run_status(paused.output).state == "complete"
+
+
+@pytest.mark.parametrize("ahead", [1, 2, 5, None])
+def test_a_writer_that_goes_on_during_the_inspection_never_looks_blocked(
+    paused, tmp_path, monkeypatch, ahead
+):
+    """The journal is read, then the writer goes on, then the directory is reviewed."""
+    read, steps = status.read_journal, paused.copies
+    started = next(n for n, copy in enumerate(steps) if b"started" in _journal(copy))
+    for number in range(started, len(steps) - 1):
+        after = steps[-1] if ahead is None else steps[min(number + ahead, len(steps) - 1)]
+        live = shutil.copytree(steps[number], tmp_path / f"run-{number}")
+        pending = [after]
+
+        def read_then_go_on(directory, pending=pending):
+            state = read(directory)
+            if pending:
+                replay(pending.pop(), directory)
+            return state
+
+        monkeypatch.setattr(status, "read_journal", read_then_go_on)
+        # A writer that went on to the end has also released its lock.
+        with nullcontext() if after is steps[-1] else journal.writer_lock(live):
+            result = run_status(live)
+        assert result.state in ("resumable", "complete"), (number, result)
+        if after is steps[-1]:
+            assert result.state == "complete"
+
+
+def _journal(directory):
+    path = journal_path(directory)
+    return path.read_bytes() if path.exists() else b""
+
+
+def test_a_writer_that_never_pauses_is_named(paused, tmp_path, monkeypatch):
+    live = shutil.copytree(paused.copies[-2], tmp_path / "run")
+    (live / "foreign.txt").write_text("x")
+    read = status.read_journal
+
+    def read_then_append(directory):
+        state = read(directory)
+        with journal_path(directory).open("ab") as stream:
+            stream.write(b"\n")
+        return state
+
+    monkeypatch.setattr(status, "read_journal", read_then_append)
+    result = run_status(live)
+    assert (result.state, result.reason) == ("resumable", "writer_active")
+
+
+@pytest.mark.parametrize("step", [0, 0.5, 1])
+def test_a_foreign_file_without_a_writer_is_blocked_at_once(paused, tmp_path, step):
+    copies = [copy for copy in paused.copies if b"started" in _journal(copy)]
+    live = shutil.copytree(copies[int(step * (len(copies) - 1))], tmp_path / "run")
+    (live / "foreign.txt").write_text("x")
+    before = sorted(live.rglob("*"))
+    result = run_status(live)
+    assert (result.state, result.reason) in (
+        ("blocked", "unexpected_file"),
+        ("blocked", "complete_invalid"),
+    )
+    assert sorted(live.rglob("*")) == before
+    with journal.writer_lock(live):
+        assert run_status(live).reason == "writer_active"
+    assert run_status(live) == result
+
+
+def test_status_without_a_lock_file_creates_none(tmp_path):
+    (tmp_path / ".spcap").mkdir()
+    assert run_status(tmp_path).reason == "journal_missing"
+    assert list((tmp_path / ".spcap").iterdir()) == []
+
+
+def test_a_lock_that_is_not_a_plain_file_is_not_followed(tmp_path):
+    (tmp_path / ".spcap").mkdir()
+    foreign = tmp_path / "foreign.lock"
+    foreign.touch()
+    (tmp_path / ".spcap" / LOCK_NAME).symlink_to(foreign)
+    with foreign.open("r+b") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        assert run_status(tmp_path).state == "blocked"
+
+
+def test_a_starting_writer_survives_a_status_that_looks_at_the_lock(tmp_path, monkeypatch):
+    """Status holds the lock for a moment to see a writer; a writer starting then still starts."""
+    flock, probe = fcntl.flock, []
+
+    def flock_during_probe(descriptor, operation):
+        if operation & fcntl.LOCK_EX and not probe:
+            probe.append(os.open(tmp_path / ".spcap" / LOCK_NAME, os.O_RDONLY))
+            flock(probe[0], fcntl.LOCK_SH | fcntl.LOCK_NB)
+            try:
+                return flock(descriptor, operation)
+            finally:
+                os.close(probe[0])
+        return flock(descriptor, operation)
+
+    monkeypatch.setattr(fcntl, "flock", flock_during_probe)
+    with journal.writer_lock(tmp_path):
+        assert probe

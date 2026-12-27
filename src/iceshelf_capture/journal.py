@@ -8,6 +8,7 @@ import errno
 import fcntl
 import os
 import stat
+import time
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -206,15 +207,43 @@ def writer_lock(output_dir: Path) -> Generator[None]:
     try:
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
             raise CaptureError("Run lock must be a regular file.", code="RUN_BLOCKED")
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise CaptureError(
-                "Another process is writing to this output directory.", code="RUN_BUSY"
-            ) from None
+        for pause in (0.01, 0.05, None):
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if pause is None:
+                    raise CaptureError(
+                        "Another process is writing to this output directory.", code="RUN_BUSY"
+                    ) from None
+                # ``writer_active`` holds the lock for a moment; a real writer holds it longer.
+                time.sleep(pause)
         yield
     finally:
         os.close(descriptor)
+
+
+def writer_active(output_dir: Path) -> bool:
+    """Whether a process holds the writer lock now; creates and changes nothing."""
+    control = output_dir / CONTROL_DIR
+    try:
+        if control.is_symlink():
+            return False
+        descriptor = os.open(control / LOCK_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return False
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            return False
+        # Shared, so that several readers do not take each other for a writer.
+        fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(descriptor)
+    return False
 
 
 @dataclass

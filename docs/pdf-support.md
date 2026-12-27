@@ -222,10 +222,15 @@ One case differs: in a document with a form, page triggers and annotation action
 address its fields are removed and recorded as `form_actions`
 ([tests/test_form_stale.py](../tests/test_form_stale.py)).
 
+An output never holds a catalog besides its own. If a page brings the catalog of the source
+along, for example through a private key of an annotation, the call is refused (see
+[Rejected](#rejected)). A reference to only a part of it, such as a name tree or the open
+action, stays with the page.
+
 ## Rejected
 
-The rejections of this table are checked before a run directory exists and leave the original
-unchanged. Evidence for every operation:
+The rejections of this table are checked before a run directory exists, except for the one
+marked in it, and leave the original unchanged. Evidence for every operation:
 [tests/test_support_matrix_rejected.py](../tests/test_support_matrix_rejected.py) and
 [tests/test_feature_policy.py](../tests/test_feature_policy.py).
 
@@ -238,6 +243,7 @@ unchanged. Evidence for every operation:
 | An output that combines kept layers of inputs whose default configurations differ in `/Intent` or `/ListMode` | that output | Apply only; the plan is accepted | `UNSUPPORTED_FEATURE` |
 | Form widget on a deskewed page | the plan | planning and Apply | `UNSUPPORTED_FEATURE` |
 | Annotation on a deskewed page; a page class that cannot be deskewed; foreground that cannot fit at the configured floor | the deskew of that page | planning (all occurrences listed) and Apply (the first one) | `DESKEW_REJECTED` |
+| A page that refers to the document catalog of its source | every operation except rotation only | Apply, when the output is checked; a run directory exists, but no output is published | `OUTPUT_INVALID`, check `stray_objects` |
 | Encrypted input, and input the parser cannot read without repair | every operation and inspection | inventory, so before any other check; a page image, which has no inventory, when the worker reads the page's boxes | `INPUT_REJECTED` |
 | A page whose `/Contents` is not a stream or an array of streams, a page box that is not four finite numbers, a `/UserUnit` that is not a positive number, or a page tree `/Parent` that is not a dictionary and that the lookup of a page box, `/UserUnit`, or `/Rotate` reaches because no node below it has the entry | every operation and inspection; a page image only for the `/MediaBox` and `/CropBox` of its page | inventory; a page image when the worker reads the page's boxes | `INPUT_REJECTED` |
 

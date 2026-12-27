@@ -94,8 +94,9 @@ it does the cleanup remove the host's unfinished files
 ### A run directory without a journal
 
 Apply creates the run directory, takes its lock, and then writes the journal's first record.
-A process that dies in between leaves a directory that holds nothing but `.spcap/lock`. Status
-reports `blocked` with `journal_missing`, resume is rejected with `RUN_BLOCKED`, and a fresh
+A process that dies in between leaves a directory that holds nothing but `.spcap/lock`. While the
+process lives and holds the lock, status answers `resumable` with `writer_active`; after its death
+status reports `blocked` with `journal_missing`, resume is rejected with `RUN_BLOCKED`, and a fresh
 Apply with `OUTPUT_EXISTS`. Capture does not guess that such a directory is its own.
 
 Keep this rule.

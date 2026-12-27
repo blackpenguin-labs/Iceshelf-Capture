@@ -19,6 +19,7 @@ IsolationCode = Literal[
     "WORKER_CRASH",
     "WORKER_PROTOCOL",
     "OUTPUT_INVALID",
+    "OCR_UNAVAILABLE",
 ]
 
 # Fixed, sanitized messages: no paths, document text, environment, or raw worker stderr.
@@ -31,6 +32,7 @@ MESSAGES: dict[IsolationCode, str] = {
     "WORKER_CRASH": "The isolated PDF worker terminated abnormally.",
     "WORKER_PROTOCOL": "The isolated PDF worker returned an invalid response.",
     "OUTPUT_INVALID": "Output failed structural validation; result is incomplete.",
+    "OCR_UNAVAILABLE": "Text recognition is not usable on this host.",
 }
 
 # error/1. The isolation codes keep their names and meaning; a new code is a compatible
@@ -112,7 +114,9 @@ OUTPUT_CHECKS: Mapping[OutputCheck, str] = MappingProxyType(
         "page_geometry": "An output page's boxes differ from its source page.",
         "page_links": "An output page's links differ from the expected links.",
         "document_features": "An output's document features, form, layers, or outline differ.",
-        "stray_objects": "An output keeps a stale form object or an annotation copy.",
+        "stray_objects": (
+            "An output keeps a stale form object, an annotation copy, or the catalog of a source."
+        ),
         "feature_removals": "The transform's removals differ from the planned feature report.",
         "feature_report": "A run's features.json differs from the report of this Apply.",
         "annotation_copy": "Copying a page's annotations or link targets lost an entry.",
@@ -225,6 +229,12 @@ CATALOGUE: Mapping[ErrorCode, CatalogueEntry] = MappingProxyType(
             "Strict isolation cannot be established on this host. Context `worker` is "
             "`unsupported_installation` if the caller and worker cannot resolve the same "
             "required Python packages.",
+        ),
+        "OCR_UNAVAILABLE": CatalogueEntry(
+            "operator",
+            "Text recognition is not usable on this host: the requested language data or the "
+            "glyphless font is missing, or the engine does not start. The document was not "
+            "judged. A language that the profile should not name ends here as well.",
         ),
         "WORKER_CRASH": CatalogueEntry(
             "operator",

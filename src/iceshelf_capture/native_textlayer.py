@@ -1,6 +1,7 @@
 """Child-only glyphless font embedding, append-only writing and fresh verification."""
 
 import hashlib
+import io
 from pathlib import Path
 
 import pikepdf
@@ -8,10 +9,14 @@ import pypdfium2 as pdfium
 
 from iceshelf_capture.errors import CaptureError, output_invalid
 from iceshelf_capture.native_ops import _open, _save, page_digest
-from iceshelf_capture.native_page_values import content_streams
+from iceshelf_capture.native_page_values import content_streams, crop_box, media_box
 from iceshelf_capture.native_textlayer_preservation import check_catalog, check_preserved, same
-from iceshelf_capture.native_textlayer_state import balanced, placement_error
-from iceshelf_capture.ocr_data import TESSDATA_PATHS
+from iceshelf_capture.native_textlayer_state import (
+    balanced,
+    font_name_taken,
+    placement_error,
+)
+from iceshelf_capture.ocr_data import INVALID_FONT, TESSDATA_PATHS
 from iceshelf_capture.publication import canonical_json, sha256
 from iceshelf_capture.textlayer_stream import FONT_NAME, alphabet, program
 from iceshelf_capture.worker_protocol import Engine, EngineVersions
@@ -27,7 +32,7 @@ def font_data() -> bytes:
             if not 1 <= len(data) <= 1024 * 1024:
                 continue
             return data
-    raise CaptureError("Glyphless font is missing or invalid.")
+    raise CaptureError(INVALID_FONT)
 
 
 def font_info():
@@ -133,10 +138,10 @@ def transform(request):
                 continue
             if not balanced(page):
                 raise output_invalid("textlayer_page_state")
+            if font_name_taken(page):
+                raise CaptureError("Reserved text-layer font resource already exists.")
             resources = pikepdf.Dictionary(page.obj.get("/Resources", pikepdf.Dictionary()))
             fonts = pikepdf.Dictionary(resources.get("/Font", pikepdf.Dictionary()))
-            if FONT_NAME in fonts:
-                raise CaptureError("Reserved text-layer font resource already exists.")
             fonts[FONT_NAME] = embedded
             resources["/Font"] = fonts
             page.obj["/Resources"] = resources
@@ -152,6 +157,58 @@ def transform(request):
 
 def normalized(text):
     return " ".join(text.split())
+
+
+def check_text(document, index, planned):
+    """The planned lines are extracted from the page, each on its planned position."""
+    page = document[index]
+    textpage = page.get_textpage()
+    try:
+        placement_error(textpage, planned)
+        text = normalized(textpage.get_text_bounded())
+        if any(normalized(line.text) not in text for line in planned.lines):
+            raise output_invalid("textlayer_text")
+    finally:
+        textpage.close()
+        page.close()
+
+
+def probe_text(request):
+    """Name the pages whose lines ``check_text`` would refuse after Apply.
+
+    Each planned page is written as an empty page with the boxes, the rotation and the text
+    program of the real one, and read back with the same check as the finished derivative.
+    So planning and verification cannot disagree about which text survives.
+    """
+    from iceshelf_capture.artifact_store import _read
+
+    output = request.layer_output
+    source = _read(Path(request.input_path), request.limits.file_size_bytes)
+    planned = [page for page in output.pages if page.decision == "add"]
+    codes = alphabet(planned)
+    buffer = io.BytesIO()
+    with _open(source) as original, pikepdf.new() as pdf:
+        font = make_font(pdf, codes, font_data())
+        for page in planned:
+            before = original.pages[page.page_number - 1]
+            pdf.add_blank_page(page_size=(100, 100))
+            target = pdf.pages[-1].obj
+            target["/MediaBox"] = pikepdf.Array(media_box(before))
+            target["/CropBox"] = pikepdf.Array(crop_box(before))
+            target["/Rotate"] = page.rotation_clockwise
+            target["/Resources"] = pikepdf.Dictionary(Font=pikepdf.Dictionary({FONT_NAME: font}))
+            target["/Contents"] = pikepdf.Array(
+                [pdf.make_stream(b"q\n"), pdf.make_stream(program(page, codes))]
+            )
+        pdf.save(buffer)
+    refused = {}
+    with pdfium.PdfDocument(buffer.getvalue()) as document:
+        for index, page in enumerate(planned):
+            try:
+                check_text(document, index, page)
+            except CaptureError:
+                refused[str(page.page_number)] = "unverifiable_text"
+    return Engine(name="textlayer-text", version="1", parameters=refused)
 
 
 def verify(request):
@@ -223,16 +280,6 @@ def verify(request):
     # Independent text extraction in this fresh worker, never the writing process.
     with pdfium.PdfDocument(derivative) as doc:
         for index, planned in enumerate(output.pages):
-            if planned.decision != "add":
-                continue
-            page = doc[index]
-            textpage = page.get_textpage()
-            try:
-                placement_error(textpage, planned)
-                text = normalized(textpage.get_text_bounded())
-                if any(normalized(line.text) not in text for line in planned.lines):
-                    raise output_invalid("textlayer_text")
-            finally:
-                textpage.close()
-                page.close()
+            if planned.decision == "add":
+                check_text(doc, index, planned)
     return versions()

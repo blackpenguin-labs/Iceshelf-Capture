@@ -1,0 +1,128 @@
+"""Planning skips a page whose text layer Apply could never verify (#73).
+
+The whole page is skipped, because a page with a missing line would look complete. The check
+is the one that verifies the finished derivative, so the two cannot drift apart.
+"""
+
+import io
+import json
+
+import pikepdf
+import pytest
+
+from corpus.scansim import Distortion, simulate
+from corpus.testpack import build
+from iceshelf_capture.batch_compose import create_batch_plan
+from iceshelf_capture.batch_execution import apply_batch_plan
+from iceshelf_capture.models_batch import Layout, LayoutOutput
+from iceshelf_capture.models_recognition import OCRRules, RecognitionProfile
+from iceshelf_capture.recognition import recognize_pdf
+from iceshelf_capture.status import run_status
+from iceshelf_capture.textlayer_execution import apply_textlayer_plan
+from iceshelf_capture.textlayer_planning import create_textlayer_plan
+
+pytestmark = pytest.mark.tessdata
+
+PROFILE = RecognitionProfile(
+    name="unverifiable", revision=1, dpi=200, ocr=OCRRules(languages=("deu",))
+)
+KEPT = {
+    "umlauts": "\u00e4\u00f6\u00fc\u00c4\u00d6\u00dc\u00df\u1e9e",
+    "soft_hyphen": "Rech\u00adnung",
+    "nbsp": "10\u00a0Euro",
+    "combining": "Mu\u0308ller",
+    "dashes": "a\u2013b\u2014c\u2011d",
+    "euro": "12,50 \u20ac",
+    "tab": "Summe\t12",
+    "line_feed": "Summe\n12",
+}
+SKIPPED = {
+    "ligature_fi": "\ufb01nanz",
+    "non_bmp": "\U0001d504bc",
+    "whitespace_only": "   ",
+    "nul": "a\x00b",
+}
+
+
+def _prepare(root, name, reserved_font):
+    pack, _ = build()
+    with pikepdf.open(io.BytesIO(pack)) as pdf:
+        for index in reversed(range(len(pdf.pages))):
+            if index not in (4, 5):
+                del pdf.pages[index]
+        data = io.BytesIO()
+        pdf.save(data)
+    source = root / f"{name}.pdf"
+    source.write_bytes(simulate(data.getvalue(), [Distortion(), Distortion()]))
+    if reserved_font:
+        with pikepdf.open(source, allow_overwriting_input=True) as pdf:
+            resources = pdf.pages[0].obj.get("/Resources", pikepdf.Dictionary())
+            fonts = resources.get("/Font", pikepdf.Dictionary())
+            fonts["/SPCAPText"] = pdf.make_indirect(
+                pikepdf.Dictionary(
+                    Type=pikepdf.Name.Font,
+                    Subtype=pikepdf.Name.Type1,
+                    BaseFont=pikepdf.Name.Helvetica,
+                )
+            )
+            resources["/Font"] = fonts
+            pdf.pages[0].obj["/Resources"] = resources
+            pdf.save(source)
+    observed = json.loads(recognize_pdf(source, PROFILE).model_dump_json())
+    layout = Layout(schema_version="layout/1", outputs=(LayoutOutput(pages=("1:1", "1:2")),))
+    run = root / f"{name}-run"
+    apply_batch_plan(create_batch_plan([source], layout), [source], run)
+    return run, observed
+
+
+@pytest.fixture(scope="module")
+def ordinary(tmp_path_factory):
+    return _prepare(tmp_path_factory.mktemp("ordinary"), "ordinary", reserved_font=False)
+
+
+@pytest.fixture(scope="module")
+def reserved(tmp_path_factory):
+    return _prepare(tmp_path_factory.mktemp("reserved"), "reserved", reserved_font=True)
+
+
+def _plan(tmp_path, prepared, line=None):
+    run, observed = prepared
+    observed = json.loads(json.dumps(observed))
+    if line is not None:
+        next(i for i in observed["observations"] if i["kind"] == "ocr_text")["value"] = line
+    path = tmp_path / "observations.json"
+    path.write_text(json.dumps(observed))
+    return create_textlayer_plan(run, [path], profiles=(PROFILE,)), run, path
+
+
+def _apply(tmp_path, planned):
+    plan, run, path = planned
+    apply_textlayer_plan(plan, run, [path], tmp_path / "searchable")
+    return run_status(tmp_path / "searchable").state
+
+
+@pytest.mark.parametrize("line", KEPT.values(), ids=KEPT)
+def test_ordinary_text_is_added(tmp_path, ordinary, line):
+    planned = _plan(tmp_path, ordinary, line)
+    page = planned[0].outputs[0].pages[0]
+    assert (page.decision, page.reason) == ("add", "ocr")
+    assert _apply(tmp_path, planned) == "complete"
+
+
+@pytest.mark.parametrize("line", SKIPPED.values(), ids=SKIPPED)
+def test_text_that_apply_cannot_verify_skips_only_its_page(tmp_path, ordinary, line):
+    planned = _plan(tmp_path, ordinary, line)
+    first, second = planned[0].outputs[0].pages
+    assert (first.decision, first.reason) == ("skip", "unverifiable_text")
+    assert (first.lines, first.line_count, first.stream_sha256) == ((), 0, None)
+    assert first.ocr_confidence is not None
+    assert (second.decision, second.reason) == ("add", "ocr")
+    assert _apply(tmp_path, planned) == "complete"
+
+
+def test_a_page_with_the_reserved_font_name_is_skipped(tmp_path, reserved):
+    planned = _plan(tmp_path, reserved)
+    first, second = planned[0].outputs[0].pages
+    assert (first.decision, first.reason) == ("skip", "reserved_font_resource")
+    assert (second.decision, second.reason) == ("add", "ocr")
+    assert _apply(tmp_path, planned) == "complete"

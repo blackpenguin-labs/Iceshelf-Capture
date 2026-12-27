@@ -18,6 +18,7 @@ from iceshelf_capture.journal import (
     journal_path,
     read_journal,
     review_directory,
+    writer_active,
 )
 from iceshelf_capture.limits import DEFAULT_LIMITS
 from iceshelf_capture.models import Manifest, ManifestV2, Plan, PlanV2, Record
@@ -43,6 +44,7 @@ from iceshelf_capture.planning import digest_plan
 from iceshelf_capture.provenance import verify_provenance
 
 MAX_JSON_BYTES = 8 * 1024 * 1024
+MAX_INSPECTIONS = 5
 Reason = Literal[
     "journal_missing",
     "journal_invalid",
@@ -53,6 +55,7 @@ Reason = Literal[
     "artifact_index_invalid",
     "plan_invalid",
     "io_error",
+    "writer_active",
 ]
 
 
@@ -235,11 +238,33 @@ def _unexpected(
 
 
 def run_status(output_dir: Path) -> RunStatus:
-    """Inspect without writes; operating-system errors never expose paths or exception text."""
+    """Inspect without writes; operating-system errors never expose paths or exception text.
+
+    The inspection is not one moment: a writer can go on between reading the journal and
+    reviewing the directory. ``blocked`` is final for a host, so it is only reported when no
+    writer holds the run lock and the journal is still the one that was read.
+    """
+    for _ in range(MAX_INSPECTIONS):
+        before = _journal_version(output_dir)
+        try:
+            result = _run_status(output_dir)
+        except OSError:
+            result = RunStatus(state="blocked", reason="io_error")
+        if result.state != "blocked" or result.reason == "not_a_run_directory":
+            return result
+        if writer_active(output_dir):
+            break
+        if _journal_version(output_dir) == before:
+            return result
+    return RunStatus(state="resumable", reason="writer_active")
+
+
+def _journal_version(output_dir: Path) -> tuple[int, ...] | None:
     try:
-        return _run_status(output_dir)
+        info = journal_path(output_dir).lstat()
     except OSError:
-        return RunStatus(state="blocked", reason="io_error")
+        return None
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
 
 def _run_status(output_dir: Path) -> RunStatus:

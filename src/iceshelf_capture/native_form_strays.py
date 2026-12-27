@@ -1,4 +1,4 @@
-"""Output-only invariant: no stale copy of a source form or page object stays in the file."""
+"""Output-only invariant: no stale copy of a source form, page, or catalog stays in the file."""
 
 import pikepdf
 
@@ -60,7 +60,7 @@ def _stray(pdf) -> bool:
     dictionary) is visited on its own, so nothing hides behind /Resources, a stream
     dictionary, or an unreachable object.
     """
-    tree = _tree_nodes(pdf)
+    tree, root = _tree_nodes(pdf), pdf.Root.objgen
     placements = _placements(pdf)
     form = pdf.Root.get("/AcroForm")
     members, direct_members = _rebuilt_tree(form if isinstance(form, pikepdf.Dictionary) else {})
@@ -77,6 +77,8 @@ def _stray(pdf) -> bool:
             elif isinstance(value, pikepdf.Dictionary | pikepdf.Stream):
                 identity = value.objgen
                 if value.get("/Type") in PAGE_TYPES and identity not in tree:
+                    return True
+                if value.get("/Type") == pikepdf.Name.Catalog and identity != root:
                     return True
                 if value.get("/Subtype") == pikepdf.Name.Widget and (
                     len(placements.get(identity, ())) != 1
@@ -98,8 +100,9 @@ def _stray(pdf) -> bool:
 
 def form_strays(pdf) -> bool | None:
     """True when anywhere in the file there is a widget outside exactly one page's /Annots,
-    a field dictionary outside the /AcroForm /Fields tree, or a /Page or /Pages outside the
-    page tree. None when a bound was reached; callers must treat it as True.
+    a field dictionary outside the /AcroForm /Fields tree, a /Page or /Pages outside the
+    page tree, or a /Catalog other than the root. None when a bound was reached; callers must
+    treat it as True.
     """
     try:
         return _stray(pdf)

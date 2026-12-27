@@ -181,12 +181,17 @@ iceshelf-capture apply work/plan.json --input work/sample.pdf --output-dir work/
 ```
 
 Status is read-only: it checks bounded JSON and streaming file hashes without parsing PDFs,
-locking, or cleaning up files. `--json` emits the strict `status/1` contract. Status exit codes:
+reserving the run, or cleaning up files. `--json` emits the strict `status/1` contract. Status exit codes:
 **0** complete (verified COMPLETE receipt, manifest and outputs), **3** resumable (valid journal,
 verified published files, no unexplained files), **4** blocked (fixed reason code), **1** processing
 error; CLI usage errors remain **2**. Missing expected files are listed when a published plan
 is available, otherwise the expected set is unknown. Staged-only files are not published results.
-A concurrent writer can change the directory during inspection; status is not a transaction.
+Status is not a transaction, but an active writer never makes a healthy run look `blocked`: while
+another process holds the run lock, or the journal changes during the inspection, the answer is
+the state that was read (`resumable` or a verified `complete`) or `resumable` with the reason
+`writer_active` and without file lists. It means "read again later". A run that is really blocked
+and has no writer is reported as `blocked` at once. To see a writer, status looks at an existing
+lock file for a moment and creates none.
 
 `iceshelf-capture apply --resume` is delivered alongside status and only resumes unchanged runs: plan,
 ordered inputs, engine versions, isolation and published hashes must still match. A completed
@@ -437,7 +442,10 @@ iceshelf-capture textlayer apply layer.json --run run --observations observation
   on the embedded scan image. Deskew proposals need an `ocr` section in the profile, because only
   OCR classifies a page as a scan; a profile with `geometry` alone measures skew but proposes none.
 - `textlayer` writes `searchable-K.pdf` files with an invisible text layer into a new directory;
-  hybrid pages keep their existing layer, and pages with low OCR confidence get none.
+  hybrid pages keep their existing layer, and pages with low OCR confidence get none. A page
+  with a line that cannot be read back (`unverifiable_text`), or with a font resource named
+  `/SPCAPText` of its own (`reserved_font_resource`), is skipped as a whole. `ocr_truncated`
+  marks a page with more text than the OCR bound allows.
 - OCR text is not guaranteed verbatim. Ubuntu needs `tesseract-ocr`, `tesseract-ocr-deu`,
   `tesseract-ocr-eng`, and `tesseract-ocr-osd`. Details: [architecture](architecture.md).
 

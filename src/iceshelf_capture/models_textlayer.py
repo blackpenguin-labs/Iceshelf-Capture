@@ -65,9 +65,14 @@ class LayerPage(LayerPageV1):
         "low_confidence",
         "no_text",
         "unbalanced_graphics_state",
+        "unverifiable_text",
+        "reserved_font_resource",
     ]
     ocr_confidence: float | None = Field(ge=0, le=1)
     min_confidence: float | None = Field(ge=0, le=1)
+    # Written only for a page whose OCR output hit its bound, so every other plan and
+    # manifest keeps its bytes and digest.
+    ocr_truncated: Literal[True] | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class LayerPageV4(LayerPage):

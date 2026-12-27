@@ -131,7 +131,7 @@ def test_legacy_key_misses_and_status_remains_valid(inputs, monkeypatch):
                 {
                     "profile": profile_digest(profile),
                     "engine": engine.model_dump(mode="json"),
-                    "implementation": "ocr-geometry/4",
+                    "implementation": "ocr-geometry/5",
                 }
             )
         ),

@@ -67,8 +67,32 @@ class CatalogEntries(Record):
 
 
 class DocumentFeaturesV4(DocumentFeatures):
-    schema_version: Literal["features/4"] = "features/4"
+    """Every field is required: a report that lost one must not read as "feature absent"."""
+
+    schema_version: Literal["features/4"]
     catalog: CatalogEntries
+    signatures: bool
+    acroform: bool
+    xfa: bool
+    structure_tree: bool
+    optional_content: bool
+    optional_content_configs: bool
+    optional_content_problem: Literal["invalid_or_unbounded"] | None
+    form_problem: Literal["invalid_or_unbounded"] | None
+    embedded_files: bool
+    javascript: bool
+    open_action: bool
+    outlines: bool
+    named_destinations: bool
+    page_labels: bool
+    output_intents: bool
+    portfolio: bool
+    pdfa_claim: bool
+    metadata: bool
+    named_destination_link_pages: PageNumbers
+    page_action_pages: PageNumbers
+    struct_parent_pages: PageNumbers
+    dead_link_pages: PageNumbers
 
 
 RemovalFeatureV1 = Literal[

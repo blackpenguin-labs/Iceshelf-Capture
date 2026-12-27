@@ -130,12 +130,12 @@ def inventory(path: str, *, verify_limit: int | None = None) -> InventoryResult:
         entries = outline_entries(pdf, resolve)
         layers = optional_content(pdf, resolve)
         form = form_evidence(pdf, resolve)
-        features = detect(pdf, inventory.source, resolve).model_copy(
-            update={
-                "optional_content_configs": "/Configs" in _dict(pdf.Root.get("/OCProperties")),
-                "optional_content_problem": "invalid_or_unbounded" if layers is None else None,
-                "form_problem": "invalid_or_unbounded" if form is None else None,
-            }
+        features = detect(
+            pdf,
+            inventory.source,
+            resolve,
+            optional_content_problem="invalid_or_unbounded" if layers is None else None,
+            form_problem="invalid_or_unbounded" if form is None else None,
         )
         return InventoryResult(
             inventory=inventory,

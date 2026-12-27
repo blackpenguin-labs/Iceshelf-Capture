@@ -4,6 +4,7 @@ The journal is evidence for resume, never a success signal: COMPLETE stays the o
 boundary. Every record is written as one JSON line and fsynced before the run continues.
 """
 
+import errno
 import fcntl
 import os
 import stat
@@ -193,9 +194,15 @@ def writer_lock(output_dir: Path) -> Generator[None]:
     """
     control = output_dir / CONTROL_DIR
     control.mkdir(mode=0o700, exist_ok=True)
-    descriptor = os.open(
-        control / LOCK_NAME, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600
-    )
+    try:
+        descriptor = os.open(
+            control / LOCK_NAME, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600
+        )
+    except OSError as error:
+        # A directory, a symlink, or a socket cannot be opened like this at all.
+        if error.errno in (errno.EISDIR, errno.ELOOP, errno.ENXIO):
+            raise CaptureError("Run lock must be a regular file.", code="RUN_BLOCKED") from None
+        raise
     try:
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
             raise CaptureError("Run lock must be a regular file.", code="RUN_BLOCKED")

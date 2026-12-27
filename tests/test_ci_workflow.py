@@ -34,8 +34,9 @@ HOSTED = "ubuntu-24.04"
 
 
 # #30: the strict suite runs in the core-tests shards and core-checks runs the wheel smokes;
-# both are what core was before, so both keep its probe rules.
-STRICT_JOBS = ("core-tests", "core-checks")
+# both are what core was before, so both keep its probe rules. #58: core-floors repeats the suite
+# with the lowest admitted dependencies.
+STRICT_JOBS = ("core-tests", "core-checks", "core-floors")
 
 
 @pytest.mark.parametrize("name", STRICT_JOBS)
@@ -121,6 +122,7 @@ def test_the_required_jobs_keep_their_names():
         "fast",
         "core-tests",
         "core-checks",
+        "core-floors",
         "core",
         "isolation-preflight",
         "isolation-container",

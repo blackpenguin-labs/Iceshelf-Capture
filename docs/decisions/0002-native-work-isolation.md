@@ -244,3 +244,10 @@ being green. The secret
 scan deliberately stays on drafts: a secret pushed to a draft of this public repository is public
 as well, and the scan takes under a minute. Pushes to `main`, manual runs, job names, and the
 required-check set are unchanged. Dependabot opens its grouped pull requests monthly.
+
+Amendment (2026-12-26, #58, lowest admitted dependencies): the matrix job `core-floors` installs
+the built wheel on Python 3.12 with every direct runtime dependency at its declared floor and runs
+the examples and the strict suite against that installation, in the same four shards, each on a VM
+of its own that provisions and probes its runner like `core-tests`. `core` additionally needs all
+four legs and accepts their skip only for a documentation-only change. The required-check set is
+unchanged.

@@ -7,8 +7,10 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from iceshelf_capture import __version__
+from iceshelf_capture.artifact_store import ArtifactStore, unexpected_control_entry
 from iceshelf_capture.errors import CaptureError, IsolationError, output_invalid
 from iceshelf_capture.journal import (
+    LOCK_NAME,
     MAX_JOURNAL_BYTES,
     Completed,
     JournalState,
@@ -35,6 +37,12 @@ def fault_point(name: str) -> None:
         os.kill(os.getpid(), signal.SIGKILL)
 
 
+def _state(directory: Path) -> str:
+    from iceshelf_capture.status import run_status  # status builds on this module's peers
+
+    return run_status(directory).state
+
+
 def completed_error(directory: Path) -> CaptureError:
     """The refusal to resume a run that has a receipt or a recorded completion.
 
@@ -42,9 +50,7 @@ def completed_error(directory: Path) -> CaptureError:
     read-only status check verifies the run. Completion evidence that is missing or
     inconsistent is ``RUN_BLOCKED``. The text is the same; resume never rewrites either.
     """
-    from iceshelf_capture.status import run_status  # status builds on this module's peers
-
-    verified = run_status(directory).state == "complete"
+    verified = _state(directory) == "complete"
     return CaptureError(
         "Resume blocked: the run is already complete.",
         code="RUN_COMPLETE" if verified else "RUN_BLOCKED",
@@ -215,23 +221,63 @@ class Run:
 
 
 @contextmanager
+def _unreadable_blocks():
+    """Status reports a run it may not read as blocked, so resume refuses it the same way."""
+    try:
+        yield
+    except OSError:
+        raise CaptureError(
+            "Resume blocked: the run directory cannot be read.", code="RUN_BLOCKED"
+        ) from None
+
+
+@_unreadable_blocks()
+def _refuse_blocked(output_dir: Path) -> None:
+    """Read-only: refuse a finished run and the control entries that block it for status."""
+    state = read_journal(output_dir)
+    if (output_dir / "COMPLETE").exists() or state.completed is not None:
+        raise completed_error(output_dir)
+    try:
+        ArtifactStore(output_dir).inspect()  # status also reads every blob; a missing one is fine
+        unexpected = unexpected_control_entry(output_dir)
+    except CaptureError:
+        raise CaptureError(
+            "Resume blocked: the artifact index is invalid.", code="RUN_BLOCKED"
+        ) from None
+    if unexpected:
+        raise CaptureError(
+            "Resume blocked: unexpected entry in the control directory.", code="RUN_BLOCKED"
+        )
+
+
+@contextmanager
 def resume_lock(output_dir: Path, resume: bool):
     """Fail fast before inventory and hold the lock throughout resume preflight."""
     if not resume:
         yield
         return
-    if output_dir.is_symlink():
-        raise CaptureError("Resume blocked: the run directory is a symlink.", code="RUN_BLOCKED")
     control = output_dir / ".spcap"
-    if not output_dir.is_dir() or control.is_symlink() or not control.is_dir():
-        raise CaptureError("Resume blocked: the run journal is missing.", code="RUN_BLOCKED")
-    # Do not create control files for a missing journal.
-    if not (control / "journal.jsonl").is_file():
-        raise CaptureError("Resume blocked: the run journal is missing.", code="RUN_BLOCKED")
+    with _unreadable_blocks():
+        if output_dir.is_symlink():
+            raise CaptureError(
+                "Resume blocked: the run directory is a symlink.", code="RUN_BLOCKED"
+            )
+        # Do not create control files for a missing journal.
+        if (
+            not output_dir.is_dir()
+            or control.is_symlink()
+            or not control.is_dir()
+            or not (control / "journal.jsonl").is_file()
+        ):
+            raise CaptureError("Resume blocked: the run journal is missing.", code="RUN_BLOCKED")
+    # Taking the lock creates a missing lock file, which would already change a blocked run. No
+    # crash of Apply leaves such a run, so the complete status check decides here.
+    if not os.path.lexists(control / LOCK_NAME):
+        _refuse_blocked(output_dir)
+        if _state(output_dir) == "blocked":
+            raise CaptureError("Resume blocked: status reports a blocked run.", code="RUN_BLOCKED")
     with writer_lock(output_dir):
-        state = read_journal(output_dir)
-        if (output_dir / "COMPLETE").exists() or state.completed is not None:
-            raise completed_error(output_dir)
+        _refuse_blocked(output_dir)
         yield
 
 
@@ -239,17 +285,20 @@ def resume_lock(output_dir: Path, resume: bool):
 def run_context(output_dir: Path, resume: bool, identity: Started, names: set[str]):
     if not resume:
         output_dir.mkdir(parents=False, exist_ok=False)
-    elif not output_dir.is_dir() or not (output_dir / ".spcap").is_dir():
-        raise CaptureError("Resume blocked: the run journal is missing.", code="RUN_BLOCKED")
     with nullcontext() if resume else writer_lock(output_dir):
-        state = read_journal(output_dir) if resume else None
-        run = Run(output_dir, identity, state)
-        artifacts = names | {"plan.json", "manifest.json", "COMPLETE"}
-        if identity.plan_schema.startswith("plan/"):
-            artifacts.add("features.json")
-        if set(identity.artifacts) != artifacts:
-            raise CaptureError("Run artifact names are inconsistent.")
-        run.check(artifacts)
+        with _unreadable_blocks():  # a new run reads nothing here
+            if resume and not (output_dir / ".spcap").is_dir():
+                raise CaptureError(
+                    "Resume blocked: the run journal is missing.", code="RUN_BLOCKED"
+                )
+            state = read_journal(output_dir) if resume else None
+            run = Run(output_dir, identity, state)
+            artifacts = names | {"plan.json", "manifest.json", "COMPLETE"}
+            if identity.plan_schema.startswith("plan/"):
+                artifacts.add("features.json")
+            if set(identity.artifacts) != artifacts:
+                raise CaptureError("Run artifact names are inconsistent.")
+            run.check(artifacts)
         if not resume:
             append_record(output_dir, identity)
             fault_point("after-started")

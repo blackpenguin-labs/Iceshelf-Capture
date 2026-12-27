@@ -257,6 +257,10 @@ def _exchange(
 
 
 def _classify(raw: bytes, returncode: int, request: WorkerRequest) -> WorkerResponse:
+    if request.mode == "strict" and returncode > 128:
+        # bubblewrap does not re-raise the signal that stopped the worker; it exits with
+        # 128 + signal (152 for SIGXCPU). The worker never exits with such a status by itself.
+        returncode = 128 - returncode
     if returncode in (-signal.SIGXCPU, -signal.SIGXFSZ):
         raise IsolationError("RESOURCE_LIMIT")
     if returncode < 0:

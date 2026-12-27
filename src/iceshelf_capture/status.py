@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, TypeAdapter, ValidationError
 
-from iceshelf_capture.artifact_store import ArtifactStore, _read
+from iceshelf_capture.artifact_store import ArtifactStore, _read, unexpected_control_entry
 from iceshelf_capture.batch_planning import digest_batch_plan
 from iceshelf_capture.errors import CaptureError
 from iceshelf_capture.feature_status import report_evidence
@@ -231,24 +231,7 @@ def _unexpected(
         review = review_directory(output_dir, journal, names)
         if review.unexpected or (journal.completed is not None and review.leftovers):
             return True
-    if (output_dir / ".spcap").is_symlink() or not (output_dir / ".spcap").is_dir():
-        return True
-    control = output_dir / ".spcap"
-    store = ArtifactStore(output_dir)
-    if store.path.exists():
-        allowed_blobs = {entry.sha256 for entry in store.entries()} | {"index.jsonl"}
-        if any(
-            not stat.S_ISREG(p.lstat().st_mode)
-            or (p.name not in allowed_blobs and not p.name.startswith(".blob-"))
-            for p in store.path.iterdir()
-        ):
-            return True
-    return any(
-        p.name not in {"journal.jsonl", "lock", "artifacts"}
-        or (p.name != "artifacts" and not stat.S_ISREG(p.lstat().st_mode))
-        or p.is_symlink()
-        for p in control.iterdir()
-    )
+    return unexpected_control_entry(output_dir)
 
 
 def run_status(output_dir: Path) -> RunStatus:

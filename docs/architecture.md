@@ -503,11 +503,15 @@ start a new run instead.
 
 A fresh run reserves the directory exclusively, then holds the writer lock throughout execution.
 A resumed run rejects a symlinked output-directory root before taking the lock. It takes
-that lock before journal reading and inventory, so a second writer fails fast. `apply_plan(..., resume=True)`, `apply_batch_plan(..., resume=True)`, or
+that lock before journal reading and inventory, so a second writer fails fast. Only when the
+lock file is missing does it first read the run and refuse one that `status` calls `blocked`,
+because taking the lock would create the file. `apply_plan(..., resume=True)`, `apply_batch_plan(..., resume=True)`, or
 `iceshelf-capture apply ... --resume` explicitly opts into reuse. Without it an existing directory is
 still rejected. Resume preflight rejects missing/invalid journals,
 completion evidence, changed schema/digest/ordered sources, engine/isolation/limits mismatch,
-missing/changed published files, and unexplained output files. No results, journal entries,
+missing/changed published files, unexplained output files, and the entries inside `.spcap/` that
+block a run for `status`: an unknown entry or blob, a run directory, journal, or blob without the needed permission, a symlink, an
+invalid artifact index, or a lock that is not a regular file (#56, `RUN_BLOCKED`). No results, journal entries,
 or leftovers are changed by these blocked cases. `.spcap/` is reserved control state;
 only regular non-symlink `<artifact>.tmp` files for expected artifact names are allowed leftovers.
 They are removed after preflight and verification of published PDFs succeeds, even without a
@@ -640,6 +644,8 @@ synchronous filesystem operations themselves are not interruptible by this super
 Stable worker error codes: `ISOLATION_UNAVAILABLE`, `INPUT_REJECTED`, `WORKER_TIMEOUT`,
 `RESOURCE_LIMIT`, `WORKER_CRASH`, `WORKER_PROTOCOL`, and `OUTPUT_INVALID`. CPU/file-size signals
 and reported allocation failures map to `RESOURCE_LIMIT`; other signals map to `WORKER_CRASH`.
+Under strict isolation bubblewrap exits with 128 + signal instead of passing the signal on, and
+the parent translates that status back before it applies the same mapping (#57).
 An exception that the worker catches without a classification is also `WORKER_CRASH`. Its
 response then carries the additive worker/1 field `failure` (`internal_error`, or `os_error` for
 an operating-system error other than the file-size limit), which reaches the caller as the error

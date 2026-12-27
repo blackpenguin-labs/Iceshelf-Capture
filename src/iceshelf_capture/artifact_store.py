@@ -14,7 +14,7 @@ from typing import Literal
 from pydantic import Field, ValidationError
 
 from iceshelf_capture.errors import CaptureError, ErrorCode
-from iceshelf_capture.journal import Sha256
+from iceshelf_capture.journal import LOCK_NAME, Sha256
 from iceshelf_capture.models import Record
 
 MAX_BLOB_BYTES = 256 * 1024 * 1024
@@ -191,3 +191,28 @@ class ArtifactStore:
             except CaptureError:
                 missing.add(entry.sha256)
         return len(entries), tuple(sorted(missing))
+
+
+def unexpected_control_entry(output_dir: Path) -> bool:
+    """Whether the control directory holds anything Capture did not put there (read-only).
+
+    Status blocks on it and resume refuses it. An unreadable artifact index raises.
+    """
+    control = output_dir / ".spcap"
+    if control.is_symlink() or not control.is_dir():
+        return True
+    store = ArtifactStore(output_dir)
+    if store.path.exists():
+        allowed_blobs = {entry.sha256 for entry in store.entries()} | {"index.jsonl"}
+        if any(
+            not stat.S_ISREG(p.lstat().st_mode)
+            or (p.name not in allowed_blobs and not p.name.startswith(".blob-"))
+            for p in store.path.iterdir()
+        ):
+            return True
+    return any(
+        p.name not in {"journal.jsonl", LOCK_NAME, "artifacts"}
+        or (p.name != "artifacts" and not stat.S_ISREG(p.lstat().st_mode))
+        or p.is_symlink()
+        for p in control.iterdir()
+    )

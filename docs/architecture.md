@@ -883,9 +883,9 @@ worker answer never calls a page incomplete, and it holds a comparison only if t
 one.
 
 A compared page is read two or three times, so such a job holds one page instead of two. If it
-exceeds its time or memory limit, the parent reads the page once more without the comparison:
-the text is kept, the orientation stays uncertain with its own review text, and the result is
-not cached. Measured on synthetic pages at 300 dpi (Tesseract 5.3.4): a receipt or letter
+exceeds its time or memory limit, the parent reads the page once more without the comparison.
+If that succeeds, the text is kept, the orientation stays uncertain with its own review text, and
+the result is not cached. If it fails too, the page is incomplete, as without the option. Measured on synthetic pages at 300 dpi (Tesseract 5.3.4): a receipt or letter
 takes 0.3 to 1.2 seconds longer; a page full of 7-point text takes 13 seconds instead of 7, and
 19 seconds when it lies sideways.
 

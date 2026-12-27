@@ -111,6 +111,7 @@ def compared(seed, path):
                 "rotate": 90 * (index % 4),
                 "osd_confidence": item.orientation_confidence,
                 "certain_osd_cw": osd,
+                "compared": item.orientation_comparison is not None,
                 "comparison_cw": turn,
                 **judged(kind, expected, osd, turn),
             }
@@ -118,13 +119,13 @@ def compared(seed, path):
     return rows
 
 
-def evaluate_comparison(seeds=SEEDS):
-    with tempfile.TemporaryDirectory(prefix="iceshelf-capture-comparison-") as directory:
-        # PDFium renders the scans in this process and is not thread-safe; recognition is.
-        scans = [compared_scan(seed, Path(directory)) for seed in range(seeds)]
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            rows = [row for part in pool.map(compared, range(seeds), scans) for row in part]
-    return {
+def summarize(rows):
+    """The gate needs both: no wrong turn, and a comparison on every page made for it.
+
+    A page over the worker limits loses its comparison and is never turned, so ``wrong_turns``
+    alone would pass a run in which nothing was compared.
+    """
+    result = {
         "kinds": {
             kind: {
                 "pages": len(own),
@@ -135,9 +136,20 @@ def evaluate_comparison(seeds=SEEDS):
             for own in [[row for row in rows if row["kind"] == kind]]
         },
         "wrong_turns": [row for row in rows if row["wrong"]],
-        # Reported only: OSD has its own acceptance pages above.
+        "not_compared": [row for row in rows if not row["compared"]],
+        # Reported only: OSD has its own acceptance pages below.
         "wrong_osd_results": [row for row in rows if row["wrong_osd"]],
     }
+    return result | {"ok": bool(rows) and not result["wrong_turns"] and not result["not_compared"]}
+
+
+def evaluate_comparison(seeds=SEEDS):
+    with tempfile.TemporaryDirectory(prefix="iceshelf-capture-comparison-") as directory:
+        # PDFium renders the scans in this process and is not thread-safe; recognition is.
+        scans = [compared_scan(seed, Path(directory)) for seed in range(seeds)]
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            rows = [row for part in pool.map(compared, range(seeds), scans) for row in part]
+    return summarize(rows)
 
 
 def evaluate():
@@ -207,7 +219,7 @@ def evaluate():
         "ok": all(row["ok"] for row in rows + sparse)
         and scores["after"]["cer"] <= 0.02
         and scores["after"]["word_recall"] >= 0.95
-        and not comparison["wrong_turns"],
+        and comparison["ok"],
     }
 
 

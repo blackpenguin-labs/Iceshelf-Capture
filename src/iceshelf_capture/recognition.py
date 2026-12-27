@@ -175,6 +175,22 @@ def _check_ocr(result: ObservationSet, engine: Engine, profile=None) -> None:
             raise IsolationError("WORKER_PROTOCOL")
 
 
+def check_stored_comparison(result: ObservationSet, page: int, profile) -> None:
+    """Hold a page of a stored set to the checks of a cached one before its comparison counts."""
+    items = tuple(o for o in result.observations if o.source_page_id.endswith(f":page:{page}"))
+    if not any(o.orientation_comparison is not None for o in items):
+        return
+    single = result.model_copy(update={"pages": (page,), "observations": items})
+    try:
+        _check_shape(single, profile)
+        # _check_shape leaves exactly one text source.
+        _check_ocr(single, next(o.engine for o in items if o.kind == "text_source"), profile)
+    except IsolationError:
+        raise CaptureError(
+            "Orientation evidence contradicts its comparison, its page, or the profile."
+        ) from None
+
+
 def _check_reader(result: ObservationSet, reader: str | None) -> None:
     if any(o.kind == "code" and o.engine.version != reader for o in result.observations):
         raise IsolationError("WORKER_PROTOCOL")

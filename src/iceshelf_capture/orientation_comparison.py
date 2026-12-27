@@ -126,6 +126,11 @@ def _pixel_box(line: Observation, raster, applied: int):
     """The box in which OCR read a page line on the turned raster, from its stored corners."""
     if line.raster != raster or raster is None or len(line.location or ()) != 4:
         raise ValueError("A compared line needs its place on the compared raster.")
+    if line.value is None or line.confidence is None:
+        raise ValueError("A compared line needs its text and confidence.")
+    left, bottom, right, top = raster.crop_box
+    if not (left < right and bottom < top):
+        raise ValueError("The compared raster shows no region.")
     width, height = raster.width_px, raster.height_px
     if applied in (90, 270):
         width, height = height, width
@@ -157,9 +162,8 @@ def matches_page(item: Observation, applied: int, lines, *, truncated: bool) -> 
         return False
     try:
         boxes = [
-            (line.value or "", _pixel_box(line, item.raster, applied), line.confidence or 0.0)
-            for line in lines
+            (line.value, _pixel_box(line, item.raster, applied), line.confidence) for line in lines
         ]
-    except ValueError:
+    except (ValueError, OverflowError):  # OverflowError: an infinite coordinate
         return False
     return measure(applied, boxes, truncated=truncated) == used

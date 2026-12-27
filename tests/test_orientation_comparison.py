@@ -3,7 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
-from corpus.eval_orientation import judged
+from corpus.eval_orientation import judged, summarize
 from iceshelf_capture import orientation_comparison as comparison
 from iceshelf_capture.errors import CaptureError, IsolationError
 from iceshelf_capture.geometry import RasterGeometry, original_pixel, quad_to_points
@@ -337,6 +337,10 @@ def test_inconsistent_comparison_evidence_is_rejected(items, policy):
         {"location": tuple(line(180).location[i] for i in (0, 3, 2, 1))},  # mirrored
         {"location": tuple((x, y - 200) for x, y in line(180).location)},  # off the raster
         {"location": tuple((x + 0.2, y) for x, y in line(180).location)},  # between two pixels
+        {"value": None},
+        {"confidence": None},
+        {"location": ((float("inf"), 1.0), *line(180).location[1:])},
+        {"location": ((float("nan"), 1.0), *line(180).location[1:])},
         {"raster": None},
         {"raster": RASTER.model_copy(update={"width_px": 278})},
     ],
@@ -373,6 +377,39 @@ def test_a_stopped_comparison_leaves_the_page_uncertain_and_is_not_cached():
 )
 def test_the_evaluation_judges_osd_and_the_comparison_apart(kind, osd, turn, wrong_osd, wrong):
     assert judged(kind, 180, osd, turn) == {"wrong_osd": wrong_osd, "wrong": wrong}
+
+
+def test_the_evaluation_fails_when_a_page_lost_its_comparison():
+    row = {
+        "kind": "receipt",
+        "certain_osd_cw": None,
+        "compared": True,
+        "comparison_cw": 180,
+        "wrong_osd": False,
+        "wrong": False,
+    }
+    assert summarize([row, row | {"wrong_osd": True}])["ok"]
+    assert not summarize([row, row | {"wrong": True}])["ok"]
+    assert not summarize([row, row | {"compared": False, "comparison_cw": None}])["ok"]
+    assert not summarize([])["ok"]
+
+
+@pytest.mark.parametrize("crop", [(0, 0, 0, 200), (0, 0, 100, 0), (100, 0, 0, 200)])
+def test_a_raster_without_a_visible_region_is_rejected(crop):
+    raster = RASTER.model_copy(update={"crop_box": crop})
+    items = [each.model_copy(update={"raster": raster}) for each in page_items()]
+    with pytest.raises(IsolationError, match="WORKER_PROTOCOL"):
+        check_geometry(items, COMPARED)
+
+
+@pytest.mark.parametrize(
+    "raster", [None, RASTER.model_copy(update={"dpi": 200}), RASTER.model_copy(update={"dpi": 50})]
+)
+def test_the_text_source_and_the_comparison_name_the_same_raster(raster):
+    items = page_items()
+    items[1] = items[1].model_copy(update={"raster": raster})
+    with pytest.raises(IsolationError, match="WORKER_PROTOCOL"):
+        check_geometry(items, COMPARED)
 
 
 def proposal(tmp_path, base, items):
@@ -427,6 +464,23 @@ def test_an_undecided_page_still_blocks(tmp_path, separator_profile):
         page_items(osd=(180, 20.0)),  # a comparison although OSD was certain
         page_items(review=REVIEW),  # decided, but still under review
         page_items()[:1],  # no text source and no lines at all
+        [*page_items(), page_items()[1]],  # two text sources
+        page_items(
+            lines=[line(180).model_copy(update={"engine": Engine(name="x", version="1")})] * 5
+        ),
+        # The profile reads scanned pages only.
+        [
+            each.model_copy(
+                update={
+                    "text_source": each.text_source.model_copy(
+                        update={"page_class": "native", "character_count": 9, "image_coverage": 0.0}
+                    )
+                }
+            )
+            if each.text_source
+            else each
+            for each in page_items()
+        ],
         page_items(lines=[line(180, confidence=0.1)] * 5),
     ],
 )

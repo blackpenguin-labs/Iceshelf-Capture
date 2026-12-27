@@ -179,6 +179,95 @@ def test_a_worker_may_not_skip_a_requested_comparison(tmp_path, monkeypatch):
         recognition.recognize_pdf(path, profile())
 
 
+def replaced(result, old, **changes):
+    """The result with one observation changed, as a faulty worker or file would hold it."""
+    items = (o.model_copy(update=changes) if o is old else o for o in result.observations)
+    return result.model_copy(update={"observations": tuple(items)})
+
+
+def answering(monkeypatch, change):
+    """Let ``change(request, result)`` alter every successful recognition reply."""
+    run = recognition.run_worker
+
+    def altered(request, **kwargs):
+        response = run(request, **kwargs)
+        if request.operation != "recognize":
+            return response
+        return response.model_copy(update={"result": change(request, response.result)})
+
+    monkeypatch.setattr(recognition, "run_worker", altered)
+
+
+def test_a_successful_reply_may_not_call_the_page_incomplete(tmp_path, monkeypatch):
+    path = scan(tmp_path, "receipt", 180)
+
+    def incomplete(request, result):
+        source = find(result, "text_source")
+        unread = source.text_source.model_copy(
+            update={"status": "incomplete", "orientation_applied": 0}
+        )
+        result = replaced(result, source, text_source=unread)
+        orientation = find(result, "orientation")
+        result = replaced(
+            result, orientation, orientation_comparison=None, review=("OSD uncertain",)
+        )
+        return replaced(result, find(result, "skew"), skew_degrees=None, review=("unknown",))
+
+    answering(monkeypatch, incomplete)
+    with pytest.raises(IsolationError, match="WORKER_PROTOCOL"):
+        recognition.recognize_pdf(path, profile())
+
+
+def test_a_reply_without_a_requested_comparison_may_not_hold_one(tmp_path, monkeypatch):
+    path, run = scan(tmp_path, "receipt", 180), recognition.run_worker
+    compared = recognition.recognize_pdf(path, profile())
+    assert find(compared, "orientation").orientation_comparison is not None
+
+    def limited(request, **kwargs):
+        if request.operation == "recognize" and request.compare_orientation:
+            raise IsolationError("WORKER_TIMEOUT")
+        return run(request, **kwargs)
+
+    monkeypatch.setattr(recognition, "run_worker", limited)
+    answering(monkeypatch, lambda request, result: compared)
+    with pytest.raises(IsolationError, match="WORKER_PROTOCOL"):
+        recognition.recognize_pdf(path, profile())
+
+
+def test_a_reading_beyond_the_output_bound_decides_nothing(tmp_path, monkeypatch):
+    from iceshelf_capture import native_tesseract
+
+    path, policy = scan(tmp_path, "receipt", 180), profile()
+    lines = len(text(in_process(path, policy)))
+    monkeypatch.setattr(native_tesseract, "MAX_LINES", lines - 2)
+    result = in_process(path, policy)
+    _check_shape(result, policy)
+    orientation = find(result, "orientation")
+    assert any(reading.truncated for reading in orientation.orientation_comparison.readings)
+    assert orientation.orientation_comparison.orientation_degrees is None and orientation.review
+    assert find(result, "text_source").text_source.orientation_applied == 0
+
+
+def test_a_text_layer_plan_checks_the_comparison_of_its_observations(tmp_path):
+    from types import SimpleNamespace
+
+    from iceshelf_capture.errors import CaptureError
+    from iceshelf_capture.textlayer_planning import observations
+
+    path, policy = scan(tmp_path, "receipt", 180), profile()
+    result = recognition.recognize_pdf(path, policy)
+    source = SimpleNamespace(sha256=result.source_sha256, page_count=1)
+    manifest = SimpleNamespace(inputs=[SimpleNamespace(source=source)])
+    stored = tmp_path / "observations.json"
+    stored.write_text(result.model_dump_json())
+    bound, pages = observations([stored], manifest, (policy,))
+    assert len(bound) == len(pages) == 1
+    line = find(result, "ocr_text")
+    stored.write_text(replaced(result, line, confidence=line.confidence / 2).model_dump_json())
+    with pytest.raises(CaptureError, match="Orientation evidence"):
+        observations([stored], manifest, (policy,))
+
+
 def test_a_forged_cache_entry_is_recomputed(tmp_path, monkeypatch):
     path, store = scan(tmp_path, "receipt", 180), tmp_path / "store"
     result = recognition.recognize_pdf(path, profile(), store=store)

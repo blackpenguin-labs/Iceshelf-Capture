@@ -7,8 +7,7 @@ same text upside down. It also reads lines that run crosswise, by turning them i
 confidence alone cannot separate 0 from 90 degrees; the shape of the line boxes does.
 """
 
-import math
-
+from iceshelf_capture.geometry import original_pixel, point_to_pixel
 from iceshelf_capture.models_observation import (
     Observation,
     OrientationComparison,
@@ -19,6 +18,11 @@ from iceshelf_capture.models_recognition import GeometryRules, OrientationCompar
 UNKNOWN = "Orientation unknown or below minimum OSD confidence"
 UNDECIDED = "OCR comparison gives no clear direction"
 STOPPED = "OCR comparison stopped at the worker limits"
+
+
+# Decimals of a confidence that count, so that 0.7 leads 0.4 by 0.3 although the binary
+# difference is a little less.
+PRECISION = 6
 
 
 def text_amount(text: str) -> int:
@@ -33,7 +37,7 @@ def _mean(measured) -> float | None:
     return sum(amount * confidence for amount, confidence in measured) / total
 
 
-def measure(degrees, lines) -> OrientationReading:
+def measure(degrees, lines, *, truncated=False) -> OrientationReading:
     """Summarize ``(text, pixel box, confidence)`` lines read after a turn by ``degrees``."""
     upright, crosswise = [], 0
     for text, (x0, y0, x1, y1), confidence in lines:
@@ -47,12 +51,13 @@ def measure(degrees, lines) -> OrientationReading:
         characters=sum(amount for amount, _ in upright),
         crosswise_characters=crosswise,
         confidence=_mean(upright),
+        truncated=truncated,
     )
 
 
 def turns_to_read(first: OrientationReading, rules: OrientationComparisonRules) -> tuple[int, ...]:
     """The displayed page is read first and names the axis whose two directions compete."""
-    if first.characters + first.crosswise_characters < rules.min_characters:
+    if first.truncated or first.characters + first.crosswise_characters < rules.min_characters:
         return (0,)
     return (0, 90, 270) if first.crosswise_characters > first.characters else (0, 180)
 
@@ -64,6 +69,8 @@ def decide(
     turns = tuple(item.degrees for item in readings)
     if not readings or turns[0] != 0 or turns != turns_to_read(readings[0], rules):
         raise ValueError("The readings do not follow the comparison rule.")
+    if any(item.truncated for item in readings):
+        return None  # The unread part of the page could change every measurement.
     if len(readings) == 1:
         return None
     other, best = sorted(readings[-2:], key=lambda item: item.confidence or 0.0)
@@ -74,20 +81,17 @@ def decide(
         or other.characters * 2 < best.characters
         or best.confidence is None
         or other.confidence is None
-        or best.confidence < rules.min_confidence
-        or best.confidence - other.confidence < rules.min_difference
+        or round(best.confidence, PRECISION) < rules.min_confidence
+        or round(best.confidence - other.confidence, PRECISION) < rules.min_difference
     ):
         return None
     return best.degrees
 
 
 def compare(read, rules: OrientationComparisonRules) -> OrientationComparison:
-    """Read the page in the directions the rule asks for; ``read(degrees)`` returns its lines."""
-    first = measure(0, read(0))
-    readings = (
-        first,
-        *(measure(degrees, read(degrees)) for degrees in turns_to_read(first, rules)[1:]),
-    )
+    """Read the page in the directions the rule asks for; ``read(degrees)`` measures one."""
+    first = read(0)
+    readings = (first, *(read(degrees) for degrees in turns_to_read(first, rules)[1:]))
     return OrientationComparison(readings=readings, orientation_degrees=decide(readings, rules))
 
 
@@ -118,22 +122,44 @@ def correction(item: Observation, rules: GeometryRules) -> int | None:
     return found.orientation_degrees
 
 
-def matches_page(found: OrientationComparison, applied: int, lines) -> bool:
-    """Whether the reading of the applied turn is the page's own OCR text and confidence."""
-    used = next((item for item in found.readings if item.degrees == applied), None)
+def _pixel_box(line: Observation, raster, applied: int):
+    """The box in which OCR read a page line on the turned raster, from its stored corners."""
+    if line.raster != raster or raster is None or len(line.location or ()) != 4:
+        raise ValueError("A compared line needs its place on the compared raster.")
+    width, height = raster.width_px, raster.height_px
+    if applied in (90, 270):
+        width, height = height, width
+    corners = []
+    for point in line.location:
+        # The reverse turn of the upright raster leads from the displayed page back to it.
+        turned = original_pixel(point_to_pixel(raster, *point), width, height, -applied % 360)
+        corner = tuple(round(value) for value in turned)
+        if any(abs(a - b) > 1e-3 for a, b in zip(turned, corner, strict=True)):
+            raise ValueError("A compared line does not lie on whole pixels.")
+        corners.append(corner)
+    (x0, y0), (x1, y1) = corners[0], corners[2]
+    if not (0 <= x0 <= x1 <= width and 0 <= y0 <= y1 <= height) or corners != [
+        (x0, y0),
+        (x1, y0),
+        (x1, y1),
+        (x0, y1),
+    ]:
+        raise ValueError("A compared line was not read in the applied direction.")
+    return x0, y0, x1, y1
+
+
+def matches_page(item: Observation, applied: int, lines, *, truncated: bool) -> bool:
+    """Whether the reading of the applied turn is exactly what the page's OCR lines measure."""
+    used = next(
+        (each for each in item.orientation_comparison.readings if each.degrees == applied), None
+    )
     if used is None:
         return False
-    measured = [(text_amount(line.value or ""), line.confidence or 0.0) for line in lines]
-    if sum(amount for amount, _ in measured) != used.characters + used.crosswise_characters:
+    try:
+        boxes = [
+            (line.value or "", _pixel_box(line, item.raster, applied), line.confidence or 0.0)
+            for line in lines
+        ]
+    except ValueError:
         return False
-    # Page lines do not say which of them ran crosswise.
-    mean = _mean(measured)
-    return bool(
-        used.crosswise_characters
-        or mean is used.confidence
-        or (
-            mean is not None
-            and used.confidence is not None
-            and math.isclose(mean, used.confidence, abs_tol=1e-9)
-        )
-    )
+    return measure(applied, boxes, truncated=truncated) == used

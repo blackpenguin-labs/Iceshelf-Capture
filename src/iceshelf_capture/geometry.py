@@ -125,6 +125,18 @@ def point_to_pixel(geometry: RasterGeometry, x: float, y: float) -> Point:
     return (v, width0 - u)
 
 
+def original_pixel(point, width, height, degrees):
+    """Inverse clockwise turn for continuous pixel edges (not pixel-center indices)."""
+    x, y = point
+    if degrees == 90:
+        return y, height - x
+    if degrees == 180:
+        return width - x, height - y
+    if degrees == 270:
+        return width - y, x
+    return point
+
+
 def quad_to_points(geometry: RasterGeometry, quad: tuple[Point, ...]) -> tuple[Point, ...]:
     """Map a pixel polygon (e.g. a barcode position) to page points, keeping vertex order."""
     return tuple(pixel_to_point(geometry, px, py) for px, py in quad)

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import pypdfium2 as pdfium
 
 from iceshelf_capture.errors import CaptureError
-from iceshelf_capture.geometry import point_to_pixel, quad_to_points
+from iceshelf_capture.geometry import original_pixel, point_to_pixel, quad_to_points
 from iceshelf_capture.models_observation import Engine, Observation, TextSource
 from iceshelf_capture.native_raster import visible_crop_box
 from iceshelf_capture.native_tesseract import MAX_PAGE_TEXT
@@ -93,8 +93,6 @@ def line_observations(
     for line in lines:
         x0, y0, x1, y1 = line.box
         dx, dy = offset
-        from iceshelf_capture.native_geometry import original_pixel
-
         corners = ((x0 + dx, y0 + dy), (x1 + dx, y0 + dy), (x1 + dx, y1 + dy), (x0 + dx, y1 + dy))
         polygon = quad_to_points(
             geometry,
@@ -182,8 +180,6 @@ def read_page(selection, image, geometry, context, engine, *, orientation=0, rea
 
 
 def read_zone(image, geometry, context, polygon, name, engine, *, orientation=0):
-    from iceshelf_capture.native_geometry import original_pixel
-
     pixels = [point_to_pixel(geometry, *point) for point in polygon]
     # Invert original_pixel using the upright raster's dimensions and the reverse turn.
     pixels = [original_pixel(p, image.width, image.height, (-orientation) % 360) for p in pixels]

@@ -3,8 +3,9 @@
 import math
 
 from iceshelf_capture import orientation_comparison
-from iceshelf_capture.errors import IsolationError
+from iceshelf_capture.errors import CaptureError, IsolationError
 from iceshelf_capture.models_observation import Observation
+from iceshelf_capture.ocr_limits import OVERFLOW
 
 
 def incomplete_geometry(profile, digest, page, ref, engine, code):
@@ -38,9 +39,23 @@ def _check_comparison(item, items, rules, applied, incomplete):
     )
     if (found is not None) != (due and not stopped) or (stopped and not due):
         raise IsolationError("WORKER_PROTOCOL")
+    if found is None:
+        return
     lines = [o for o in items if o.kind == "ocr_text"]
-    if found is not None and not orientation_comparison.matches_page(found, applied, lines):
+    truncated = any(OVERFLOW in o.review for o in items if o.kind == "text_source")
+    if not orientation_comparison.matches_page(item, applied, lines, truncated=truncated):
         raise IsolationError("WORKER_PROTOCOL")
+
+
+def check_stored_comparison(items, profile):
+    """Check a page of a stored observation set again before its comparison is relied on."""
+    if any(o.orientation_comparison is not None for o in items):
+        try:
+            check_geometry(items, profile)
+        except IsolationError:
+            raise CaptureError(
+                "Orientation evidence contradicts its comparison, its page, or the profile."
+            ) from None
 
 
 def check_geometry(items, profile):

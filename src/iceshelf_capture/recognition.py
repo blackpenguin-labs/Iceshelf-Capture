@@ -126,6 +126,18 @@ def _check_shape(result: ObservationSet, profile: RecognitionProfile) -> None:
             raise IsolationError("WORKER_PROTOCOL")
 
 
+def _check_reply(result: ObservationSet, compare: bool) -> None:
+    """A successful reply is complete and holds a comparison only if the request allowed one."""
+    for item in result.observations:
+        if (
+            # Only the parent records an incomplete page, after a failed job.
+            (item.text_source is not None and item.text_source.status == "incomplete")
+            or (compare and STOPPED in item.review)
+            or (not compare and item.orientation_comparison is not None)
+        ):
+            raise IsolationError("WORKER_PROTOCOL")
+
+
 def _check_ocr(result: ObservationSet, engine: Engine, profile=None) -> None:
     for page in result.pages:
         sources = [
@@ -252,8 +264,7 @@ def recognize_pdf(
                 assert isinstance(result, ObservationSet)
                 _check(result, digest, pages, ref, profile_sha)
                 _check_shape(result, profile)
-                if compare and any(STOPPED in o.review for o in result.observations):
-                    raise IsolationError("WORKER_PROTOCOL")
+                _check_reply(result, compare)
                 if engine is not None:
                     _check_ocr(result, engine, profile)
                 return result.observations

@@ -861,7 +861,10 @@ OSD result is read once, as before. The rule `ocr-comparison/1`:
    20), a confidence of at least `min_confidence` (default 0.6), a lead of at least
    `min_difference` (default 0.3) over the other direction, at most half as many crosswise as
    other characters, and if the other direction was read with at least half as many characters.
-   Otherwise the page stays undecided.
+   Otherwise the page stays undecided. Confidences count with six decimals, so 0.7 leads 0.4 by
+   exactly 0.3.
+5. A reading that hit the OCR output bound (`truncated`) covers only a part of the page. With one
+   such reading the page stays undecided.
 
 A decided page is processed as if OSD had been certain: the raster is turned, the winning
 reading becomes the page text without another pass, skew is measured, and `propose` adds the
@@ -871,8 +874,13 @@ reading becomes the page text without another pass, skew is measured, and `propo
 The orientation observation records the rule, the measurements of every reading, and the
 decision in `orientation_comparison`. The parent process recomputes the decision from the
 measurements and the profile, and rejects a comparison that is missing where it was due,
-present where OSD was certain, or that does not match the applied turn or the page text. This
-holds for worker answers, for cached results, and again in `propose`.
+present where OSD was certain, or that does not match the applied turn. It also measures the
+reading of the applied turn again from the page's OCR lines: their text, confidences, and corners
+on the upright raster must give exactly the stored numbers. The other readings leave no lines
+behind, so their numbers are the worker's word. These checks hold for worker answers, for cached
+results, and again when `propose` or a text-layer plan takes up stored observations. A successful
+worker answer never calls a page incomplete, and it holds a comparison only if the request allowed
+one.
 
 A compared page is read two or three times, so such a job holds one page instead of two. If it
 exceeds its time or memory limit, the parent reads the page once more without the comparison:

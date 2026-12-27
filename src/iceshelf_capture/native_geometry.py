@@ -5,7 +5,8 @@ import math
 from PIL import Image
 
 from iceshelf_capture.models_observation import Observation
-from iceshelf_capture.orientation_comparison import STOPPED, UNDECIDED, UNKNOWN, compare
+from iceshelf_capture.ocr_limits import OVERFLOW
+from iceshelf_capture.orientation_comparison import STOPPED, UNDECIDED, UNKNOWN, compare, measure
 
 
 def turn_upright(image, degrees):
@@ -18,26 +19,22 @@ def turn_upright(image, degrees):
     return image.transpose(method[degrees]) if degrees else image
 
 
-def original_pixel(point, width, height, degrees):
-    """Inverse clockwise turn for continuous pixel edges (not pixel-center indices)."""
-    x, y = point
-    if degrees == 90:
-        return y, height - x
-    if degrees == 180:
-        return width - x, height - y
-    if degrees == 270:
-        return width - y, x
-    return point
-
-
 def observe(image, geometry, context, osd, layout, *, read=None, stopped=False):
     """Orientation and skew of a page.
 
-    ``read(degrees)`` returns the OCR lines after a turn and lets OCR decide an uncertain
-    orientation (#85); ``stopped`` records that the parent had to leave this out.
+    ``read(degrees)`` returns the OCR lines and reasons after a turn and lets OCR decide an
+    uncertain orientation (#85); ``stopped`` records that the parent had to leave this out.
     """
     rules = context.profile.geometry
     observations, correction, known = [], 0, True
+
+    def measured(turn):
+        lines, reasons = read(turn)
+        return measure(
+            turn,
+            ((line.text, line.box, line.confidence) for line in lines),
+            truncated=OVERFLOW in reasons,
+        )
 
     def item(kind, engine, **fields):
         return Observation(
@@ -58,10 +55,7 @@ def observe(image, geometry, context, osd, layout, *, read=None, stopped=False):
         if not known and stopped:
             review = (UNKNOWN, STOPPED)
         elif not known and read is not None:
-            found = compare(
-                lambda turn: ((o.text, o.box, o.confidence) for o in read(turn)[0]),
-                rules.ocr_comparison,
-            )
+            found = compare(measured, rules.ocr_comparison)
             evidence = {"orientation_comparison": found}
             known = found.orientation_degrees is not None
             correction = found.orientation_degrees if known else 0

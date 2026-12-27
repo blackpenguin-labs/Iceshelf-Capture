@@ -224,6 +224,16 @@ def test_a_record_lock_of_another_program_is_not_a_writer(tmp_path):
         assert journal.writer_active(tmp_path)
 
 
+def test_a_writer_that_cannot_show_itself_for_the_moment_does_not_start(tmp_path, monkeypatch):
+    def exhausted(*_):
+        raise OSError(errno.ENOLCK, "No locks available")
+
+    monkeypatch.setattr(fcntl, "fcntl", exhausted)
+    with pytest.raises(OSError) as caught, journal.writer_lock(tmp_path):
+        pytest.fail("started")
+    assert caught.value.errno == errno.ENOLCK
+
+
 def test_a_file_system_without_these_locks_still_has_one_writer(tmp_path, monkeypatch):
     def unsupported(*_):
         raise OSError(errno.EINVAL, "Invalid argument")

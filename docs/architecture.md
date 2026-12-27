@@ -999,9 +999,9 @@ page with a missing line would look complete, when Apply could not finish it:
   reads them back with the function that verifies the derivative. Known cases are compatibility
   ligatures such as U+FB01, characters outside the BMP, NUL, and lines of whitespace only.
   Each page is judged alone, also when it has more characters than one font can hold. The pages
-  of a long output go to several workers, at most 256 KiB of planned pages each. A page that
-  alone is larger has more text than recognition writes (65,536 characters); it has this reason
-  too.
+  of a long output go to several workers, at most 256 KiB of planned pages (their JSON in UTF-8)
+  each. A page that alone is larger has this reason too. The 65,536 characters at which
+  recognition stops for a page fit when they are printable characters of the BMP.
 - `reserved_font_resource`: the page already has a font resource named `/SPCAPText`.
 
 `ocr_truncated: true` marks a page whose OCR output hit its bound, in the plan and in the

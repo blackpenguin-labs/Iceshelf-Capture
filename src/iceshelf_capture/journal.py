@@ -228,12 +228,14 @@ def writer_lock(output_dir: Path) -> Generator[None]:
         try:
             fcntl.fcntl(descriptor, _F_OFD_SETLK, _whole_file(fcntl.F_WRLCK))
         except OSError as error:
-            # Another program locked the file: a writer that status cannot see must not start.
-            # A file system without these locks costs status the reason, not the writer its run.
+            # A writer that status cannot see must not start: another program locked the file, or
+            # the kernel has no lock left. Only where these locks do not exist does it go on.
             if error.errno in (errno.EAGAIN, errno.EACCES):
                 raise CaptureError(
                     "Another process is writing to this output directory.", code="RUN_BUSY"
                 ) from None
+            if error.errno not in (errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP):
+                raise
         yield
     finally:
         os.close(descriptor)

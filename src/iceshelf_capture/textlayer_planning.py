@@ -44,8 +44,9 @@ from iceshelf_capture.worker_runner import (
 # Room for the other fields of a worker request, as in Apply's own check of its requests.
 REQUEST_OVERHEAD = 2048
 # Planned pages that one worker checks. Reading text back costs about 20 microseconds of its 30
-# CPU seconds for each character, so this leaves room for a host that is four times slower. The
-# most text that recognition writes for a page (``ocr_limits``) fits.
+# CPU seconds for each character, so this leaves room for a host that is four times slower. A page
+# with the most characters that recognition writes (``ocr_limits``) fits when they are printable
+# characters of the BMP.
 CHECK_BYTES = 256 * 1024
 
 
@@ -228,7 +229,7 @@ def _unverifiable(data, output, font_sha256, mode, remaining) -> dict[str, str]:
     """The pages whose text Apply's own check would refuse, with the reason to skip them.
 
     The pages go to the worker in as many requests as their text needs. A page that alone is
-    too large for one has more text than recognition writes and is not checked.
+    too large for one is not checked.
     """
     refused: dict[str, str] = {}
     batches: list[list] = [[]]

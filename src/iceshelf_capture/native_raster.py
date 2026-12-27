@@ -23,9 +23,9 @@ from iceshelf_capture.errors import CaptureError, IsolationError, output_invalid
 from iceshelf_capture.geometry import Box, RasterGeometry, expected_size
 from iceshelf_capture.limits import MAX_DPI, MAX_JOB_PIXELS, MAX_PAGE_PIXELS, MAX_SIDE_PX
 from iceshelf_capture.models_observation import Engine
+from iceshelf_capture.native_page_values import INVALID_BOX, crop_box, media_box
 
 PageBoxes = tuple[Box, Box]  # a page's effective (MediaBox, CropBox) in user space
-INVALID_BOX = "Page has an invalid MediaBox or CropBox."
 
 # pypdfium2 leaves this origin out of its version string; every other binary is named.
 DEFAULT_ORIGIN = "pdfium-binaries"
@@ -119,6 +119,7 @@ def page_boxes(page: pikepdf.Page) -> PageBoxes:
     refused later as empty) and are rounded to single precision, so a page that carries its
     own boxes gets exactly the values PDFium's getters return for it.
     """
+    media_box(page), crop_box(page)  # refuses a value the accessors below cannot read
     return _box(page.mediabox), _box(page.cropbox)
 
 

@@ -18,6 +18,7 @@ from iceshelf_capture.native_features import (
     _TraversalLimit,
     _walk,
 )
+from iceshelf_capture.native_page_values import entry_count, name_text
 
 # Total name-pair budget across the whole /Dests dictionary and /Names /Dests tree.
 MAX_NAME_PAIRS = 4 * MAX_GRAPH_NODES
@@ -67,7 +68,7 @@ def destination_resolver(pdf):
     counted = set()
     legacy = _dict(root.get("/Dests"))
     try:
-        if len(legacy) > MAX_GRAPH_NODES:
+        if entry_count(legacy) > MAX_GRAPH_NODES:
             raise _TraversalLimit
         for key, value in legacy.items():
             budget -= 1
@@ -105,7 +106,7 @@ def destination_resolver(pdf):
         if limited:
             raise _TraversalLimit
         if isinstance(value, pikepdf.Name):
-            found = names.get(str(value))
+            found = names.get(name_text(value))
         else:
             found = strings.get(key_bytes(value))
         return _explicit(found)
@@ -129,7 +130,10 @@ def pdf_view(array):
         if value is None:
             values.append(None)
         elif isinstance(value, pikepdf.Name):
-            values.append(str(value))
+            text = name_text(value)
+            if text is None:
+                return None
+            values.append(text)
         elif isinstance(value, int) and not isinstance(value, bool):
             values.append(int(value))
         elif isinstance(value, float | Decimal):

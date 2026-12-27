@@ -3,6 +3,7 @@
 import pikepdf
 
 from iceshelf_capture.models_features import CatalogEntries
+from iceshelf_capture.native_page_values import entry_count
 from iceshelf_capture.publication import canonical_json, sha256
 
 
@@ -44,7 +45,7 @@ def catalog_entries(root) -> CatalogEntries:
         names = _dictionary(root.get("/Names"))
         if names:
             unknown += (
-                len(names)
+                entry_count(names)
                 - sum(k in names for k in ("/EmbeddedFiles", "/JavaScript", "/Dests"))
                 - 1
             )

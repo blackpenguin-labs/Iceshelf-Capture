@@ -24,6 +24,12 @@ from iceshelf_capture.native_form import form_evidence
 from iceshelf_capture.native_form_strays import form_strays
 from iceshelf_capture.native_optional_content import optional_content
 from iceshelf_capture.native_outline import destination_resolver, outline_entries
+from iceshelf_capture.native_page_values import (
+    content_streams,
+    crop_box,
+    inherited,
+    media_box,
+)
 from iceshelf_capture.native_pdf_details import geometry, page_details
 from iceshelf_capture.pdf_io import MAX_PAGES, _snapshot
 from iceshelf_capture.planning import validate_plan
@@ -46,17 +52,12 @@ def _open(data: bytes) -> pikepdf.Pdf:
 
 def _rotation(page: pikepdf.Page) -> int:
     # /Rotate is inheritable. Do not silently ignore rotation on the page tree.
-    node = page.obj
-    for _ in range(64):
-        if "/Rotate" in node:
-            raw = node["/Rotate"]
-            if not isinstance(raw, int) or isinstance(raw, bool) or raw % 90:
-                raise CaptureError("Invalid PDF page rotation: expected a multiple of 90.")
-            return raw % 360
-        if "/Parent" not in node:
-            return 0
-        node = node["/Parent"]
-    raise CaptureError("PDF page tree exceeds the supported inheritance depth.")
+    raw = inherited(page, "/Rotate")
+    if raw is None:
+        return 0
+    if not isinstance(raw, int) or isinstance(raw, bool) or raw % 90:
+        raise CaptureError("Invalid PDF page rotation: expected a multiple of 90.")
+    return raw % 360
 
 
 def _inventory(pdf: pikepdf.Pdf, data: bytes, *, max_pages: int = MAX_PAGES) -> Inventory:
@@ -68,7 +69,7 @@ def _inventory(pdf: pikepdf.Pdf, data: bytes, *, max_pages: int = MAX_PAGES) -> 
         SourcePage(
             page_id=f"sha256:{digest}:page:{index}",
             page_number=index,
-            media_box=tuple(float(value) for value in page.mediabox),
+            media_box=media_box(page),
             rotation_clockwise=_rotation(page),
         )
         for index, page in enumerate(pdf.pages, start=1)
@@ -81,23 +82,10 @@ def _inventory(pdf: pikepdf.Pdf, data: bytes, *, max_pages: int = MAX_PAGES) -> 
 def page_digest(page: pikepdf.Page) -> str:
     """Hash ordered decoded content bytes followed by canonical float MediaBox JSON."""
     digest = hashlib.sha256()
-    contents = page.obj.get("/Contents", ())
-    streams = (contents,) if isinstance(contents, pikepdf.Stream) else contents
-    for stream in streams:
+    for stream in content_streams(page):
         digest.update(stream.read_bytes())
-    digest.update(canonical_json([float(value) for value in page.mediabox]))
+    digest.update(canonical_json(media_box(page)))
     return digest.hexdigest()
-
-
-def content_streams(page: pikepdf.Page) -> list:
-    """The page's /Contents streams as a list (a single stream becomes a one-item list)."""
-    contents = page.obj.get("/Contents", ())
-    return [contents] if isinstance(contents, pikepdf.Stream) else list(contents)
-
-
-def crop_box(page: pikepdf.Page) -> tuple[float, float, float, float]:
-    """Effective CropBox in user space (pikepdf defaults it to the MediaBox)."""
-    return tuple(float(value) for value in page.cropbox)
 
 
 def wrapped_page_digest(page: pikepdf.Page, prefix: bytes) -> str:
@@ -109,7 +97,7 @@ def wrapped_page_digest(page: pikepdf.Page, prefix: bytes) -> str:
     for stream in content_streams(page):
         digest.update(stream.read_bytes())
     digest.update(deskew.SUFFIX)
-    digest.update(canonical_json([float(value) for value in page.mediabox]))
+    digest.update(canonical_json(media_box(page)))
     return digest.hexdigest()
 
 

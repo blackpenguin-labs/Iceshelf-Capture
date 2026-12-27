@@ -2,7 +2,6 @@
 
 import pikepdf
 
-from iceshelf_capture.errors import CaptureError
 from iceshelf_capture.models_worker_features import PageGeometry
 from iceshelf_capture.native_features import (
     _action_children,
@@ -12,29 +11,19 @@ from iceshelf_capture.native_features import (
     _walk,
 )
 from iceshelf_capture.native_outline import destination_resolver
+from iceshelf_capture.native_page_values import box_values, inherited, user_unit
 
 BOX_KEYS = ("/MediaBox", "/CropBox", "/BleedBox", "/TrimBox", "/ArtBox")
 
 
-def inherited(page, key):
-    node = page.obj
-    for _ in range(64):
-        if key in node:
-            return node[key]
-        node = node.get("/Parent")
-        if node is None:
-            return None
-    raise CaptureError("PDF page tree exceeds the supported inheritance depth.")
-
-
 def geometry(page) -> PageGeometry:
-    media = tuple(float(v) for v in inherited(page, "/MediaBox"))
+    media = box_values(inherited(page, "/MediaBox"))
     crop = inherited(page, "/CropBox")
-    crop = media if crop is None else tuple(float(v) for v in crop)
+    crop = media if crop is None else box_values(crop)
     boxes = [media, crop]
     for key in BOX_KEYS[2:]:
         value = inherited(page, key)
-        boxes.append(crop if value is None else tuple(float(v) for v in value))
+        boxes.append(crop if value is None else box_values(value))
     unit = inherited(page, "/UserUnit")
     return PageGeometry(
         media_box=boxes[0],
@@ -42,7 +31,7 @@ def geometry(page) -> PageGeometry:
         bleed_box=boxes[2],
         trim_box=boxes[3],
         art_box=boxes[4],
-        user_unit=1.0 if unit is None else float(unit),
+        user_unit=1.0 if unit is None else user_unit(unit),
     )
 
 

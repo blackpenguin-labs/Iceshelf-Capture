@@ -5,6 +5,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -92,7 +93,7 @@ def test_the_handler_is_installed_only_while_a_command_runs():
 
 @pytest.mark.parametrize("linked", ["proposal.json", "layout.json"])
 def test_a_stop_signal_between_the_two_proposal_files_never_leaves_half_a_pair(
-    tmp_path, monkeypatch, linked
+    tmp_path, monkeypatch, request, linked
 ):
     codes = CodeRules(symbologies=("QRCode",), separator_values=(SEPARATOR_VALUE,))
     profile = RecognitionProfile(name="separators", revision=1, codes=codes)
@@ -100,12 +101,18 @@ def test_a_stop_signal_between_the_two_proposal_files_never_leaves_half_a_pair(
     observed = observations(source, profile, [(SEPARATOR_VALUE,), ()])
     (tmp_path / "observations.json").write_text(observed.model_dump_json())
     (tmp_path / "profile.json").write_text(profile.model_dump_json())
+    # The system may deliver the signal to any thread, so blocking it in this one is not enough.
+    done = threading.Event()
+    bystander = threading.Thread(target=done.wait)
+    bystander.start()
+    request.addfinalizer(lambda: (done.set(), bystander.join()))
     link = os.link
 
     def link_then_stop(temporary, path, **options):
         link(temporary, path, **options)
         if Path(path).name == linked:
-            os.kill(os.getpid(), signal.SIGTERM)
+            signal.pthread_kill(bystander.ident, signal.SIGTERM)
+            time.sleep(0.05)
 
     monkeypatch.setattr(os, "link", link_then_stop)
     arguments = ["--observations", "observations.json", "--profile", "profile.json"]
@@ -118,4 +125,4 @@ def test_a_stop_signal_between_the_two_proposal_files_never_leaves_half_a_pair(
         set(),
         {"proposal.json", "layout.json"},
     )
-    assert signal.SIGTERM not in signal.pthread_sigmask(signal.SIG_BLOCK, ())
+    assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL

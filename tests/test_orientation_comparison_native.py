@@ -127,7 +127,7 @@ def test_the_winning_reading_is_the_page_text(tmp_path, passes, rotation, readin
     ]
 
 
-@pytest.mark.parametrize("edge, compared", [(2**40, True), (2**41, False), (2**60, False)])
+@pytest.mark.parametrize("edge, compared", [(2**40, True), (2**60, False)])
 @pytest.mark.parametrize("stopped", [False, True])
 def test_a_page_with_a_distant_mediabox_edge_is_recognized(tmp_path, edge, compared, stopped):
     path = scan(tmp_path, "receipt", 180)

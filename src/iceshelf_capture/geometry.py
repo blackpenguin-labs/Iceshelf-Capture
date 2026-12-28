@@ -20,7 +20,6 @@ from iceshelf_capture.models import Record
 
 Box = tuple[float, float, float, float]  # PDF user space: x0, y0, x1, y1 (y upward)
 Point = tuple[float, float]
-MAX_EDGE = 2.0**40  # page points beyond this are too coarse to tell pixels apart
 MAX_SINGLE = (2 - 2**-23) * 2.0**127  # the largest finite IEEE 754 single-precision value
 
 
@@ -93,16 +92,22 @@ def renderable(geometry: RasterGeometry) -> bool:
         or width * height > MAX_PAGE_PIXELS
     ):
         return False
-    return expected_size(crop, geometry.rotation_clockwise, geometry.dpi) == (width, height)
+    try:
+        return expected_size(crop, geometry.rotation_clockwise, geometry.dpi) == (width, height)
+    except OverflowError:  # two valid coordinates whose distance is not one
+        return False
 
 
 def tells_pixels_apart(geometry: RasterGeometry) -> bool:
-    """Whether ``page-points/1`` carries whole pixels of this raster there and back.
+    """Whether ``page-points/1`` carries whole pixels of a ``renderable`` raster there and back.
 
-    Page points count from the MediaBox. An edge far beyond any real page leaves too few digits
-    for the pixels of the visible region; at ``MAX_EDGE`` a point still has 4096 steps.
+    Page points count from the MediaBox. Far from it, or on a sliver of a page, one pixel can be
+    less than the step between two numbers. Eight steps per pixel leave room for the rounding of
+    both directions.
     """
-    return all(abs(value) <= MAX_EDGE for value in geometry.media_box)
+    x0, y0, x1, y1 = (abs(value) for value in geometry.media_box)
+    _, _, scale_u, scale_v = _unrotated(geometry)
+    return 8 * math.ulp(max(x0, x1)) * scale_u <= 1 and 8 * math.ulp(max(y0, y1)) * scale_v <= 1
 
 
 def _unrotated(geometry: RasterGeometry) -> tuple[float, float, float, float]:

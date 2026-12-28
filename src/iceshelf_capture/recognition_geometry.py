@@ -38,10 +38,11 @@ def _check_comparison(item, items, profile, applied, incomplete):
         and not incomplete
         and any(o.kind == "text_source" and o.text_source.decision == "ocr" for o in items)
     )
+    lines = [o for o in items if o.kind == "ocr_text"]
     if uncertain:
         source = next(o for o in items if o.kind == "text_source")
         if (
-            source.raster != item.raster
+            any(other.raster != item.raster for other in (source, *lines))
             or item.raster.dpi != profile.dpi
             or not renderable(item.raster)
         ):
@@ -51,7 +52,6 @@ def _check_comparison(item, items, profile, applied, incomplete):
         raise IsolationError("WORKER_PROTOCOL")
     if found is None:
         return
-    lines = [o for o in items if o.kind == "ocr_text"]
     if not orientation_comparison.matches_page(
         item, applied, lines, truncated=OVERFLOW in source.review
     ):

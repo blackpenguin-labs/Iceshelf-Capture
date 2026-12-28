@@ -126,8 +126,8 @@ def correction(item: Observation, rules: GeometryRules) -> int | None:
 
 def _pixel_box(line: Observation, raster, applied: int):
     """The box in which OCR read a page line on the turned raster, from its stored corners."""
-    if line.raster != raster or len(line.location or ()) != 4:
-        raise ValueError("A compared line needs its place on the compared raster.")
+    if len(line.location or ()) != 4:
+        raise ValueError("A compared line needs its place on the raster.")
     if line.value is None or line.confidence is None:
         raise ValueError("A compared line needs its text and confidence.")
     width, height = raster.width_px, raster.height_px

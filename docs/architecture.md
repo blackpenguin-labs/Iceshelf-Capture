@@ -867,8 +867,9 @@ OSD result is read once, as before. The rule `ocr-comparison/1`:
 5. A reading that hit the OCR output bound (`truncated`) covers only a part of the page. With one
    such reading the page stays undecided.
 
-A page with a MediaBox edge more than 2^40 points from the origin is not compared and stays
-uncertain, as without the option: its page points are too coarse to carry the line boxes.
+A page whose page points cannot carry single pixels is not compared and stays uncertain, as
+without the option. No real page is affected: at 300 dpi its MediaBox would have to reach more
+than 2^46 points from the origin, or its visible region would have to be a tiny sliver.
 
 A decided page is processed as if OSD had been certain: the raster is turned, the winning reading
 becomes the page text without another pass, skew is measured, and for a correction other than 0

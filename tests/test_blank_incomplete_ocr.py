@@ -27,6 +27,7 @@ from iceshelf_capture.models_recognition import (
 )
 from iceshelf_capture.proposals import propose
 from iceshelf_capture.publication import sha256
+from tests.rasters import LETTER
 
 ENGINE = Engine(name="tesseract", version="5")
 
@@ -50,6 +51,7 @@ def _case(tmp_path, status, review, *, geometry=None, unknown_orientation=()):
             source_sha256=digest,
             profile=ref,
             engine=ENGINE,
+            raster=None if text_source.status == "incomplete" else LETTER,
             text_source=text_source,
             review=review,
         )
@@ -86,6 +88,7 @@ def _case(tmp_path, status, review, *, geometry=None, unknown_orientation=()):
                 source_sha256=digest,
                 profile=ref,
                 engine=ENGINE,
+                raster=LETTER,
                 value="Rechnung 4711",
                 confidence=0.95,
                 location=((1.0, 1.0), (2.0, 1.0), (2.0, 2.0), (1.0, 2.0)),
@@ -97,6 +100,7 @@ def _case(tmp_path, status, review, *, geometry=None, unknown_orientation=()):
                     source_sha256=digest,
                     profile=ref,
                     engine=ENGINE,
+                    raster=LETTER,
                     review=("Orientation unknown or below minimum OSD confidence",),
                 )
                 for page in unknown_orientation

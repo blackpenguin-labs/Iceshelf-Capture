@@ -155,7 +155,7 @@ def reads_along(line: Observation, raster, applied: int) -> bool:
     """
     if len(line.location or ()) != 4:
         return False
-    if raster is None or not renderable(raster) or not tells_pixels_apart(raster):
+    if not renderable(raster) or not tells_pixels_apart(raster):
         return True
     (left, top), upper_right, (right, bottom), lower_left = _read_corners(line, raster, applied)[0]
     box = (right, top, left, bottom)

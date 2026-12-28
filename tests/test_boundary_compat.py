@@ -1,4 +1,7 @@
-"""Pre-change canonical bytes/hashes from the existing deskew fixture, pinned on base."""
+"""Pre-change canonical bytes/hashes from the existing deskew fixture, pinned on base.
+
+The records name a raster since #89; the bytes were pinned again with the code before it.
+"""
 
 from pathlib import Path
 
@@ -15,9 +18,9 @@ from tests.test_proposals import observations
 GOLDENS = Path(__file__).parent / "fixtures" / "boundary_compat"
 HASHES = {
     "profile": "936873889798e582c83eac2021f6dba5675c8b2ccca1f023c9b4df7d0f8a2f2b",
-    "observations": "acdd159072b4848656163623df5d250e4eac05ccbccd6da3afac60b7bbc00028",
-    "observation": "798a05f8eced7bd2b26300575b907a5ea5fab4333b2de733b4a6ed0df7338301",
-    "proposal": "0157e5892ed6d51ca1ee2e1c9a5c425d5751b7b18c45f2059563746ac0dd0ff5",
+    "observations": "eec37bf9df2cb3ea3c7550d7e029ef9026560f5219949f96037211c4c1e75966",
+    "observation": "9362948dcb5eb766a0280e24ccba7cad4730c7154fbcea33468c46300ea26ae2",
+    "proposal": "65dd6dad676a2bee8e1947a89194a52d40af71e87b44415eff891ae99ef34585",
 }
 
 
@@ -49,7 +52,7 @@ def test_previous_release_byte_identity(tmp_path):
 @pytest.mark.parametrize(
     ("name", "expected_hash"),
     [
-        ("plain", "d7f522caf9127e6c1f4930826a8e584603d198b8d104b3c113815f1af537a2e1"),
+        ("plain", "860b2f8a668192f9be9dbba0f1f44a15229b9d4c4ad361c1902ecc02f572e1cb"),
         ("separator", "1ce92222aedb71becd67d03fa6f27c7d1d3026dc099c89fa1e5e10a74d907e71"),
         ("review", "877c9b537599aa31e647326f584f9110d9338c041199e29634a54bfac2e525de"),
     ],

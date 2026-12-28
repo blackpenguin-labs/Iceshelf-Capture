@@ -104,17 +104,21 @@ def check_stored_skew(items, profile):
     _check_skew(skews[0], rules, known, incomplete, True)
 
 
+def _measured(item):
+    """Whether a record states something that only a rendered page shows."""
+    if item.kind == "text_source":
+        return item.text_source.status != "incomplete"
+    return item.kind == "ocr_text" or (item.orientation_degrees, item.skew_degrees) != (None, None)
+
+
 def check_page(items):
     """A page is rendered once, and the corners of its OCR lines show the turn it was read in.
 
     This holds for every version that stored recognition results, with or without a comparison.
+    Only the records of a page that the worker limits stopped name no raster.
     """
-    rendered = [
-        o
-        for o in items
-        if o.kind in ("orientation", "skew", "text_source", "ocr_text") and o.raster is not None
-    ]
-    if any(o.raster != rendered[0].raster for o in rendered):
+    rendered = [o for o in items if o.kind in ("orientation", "skew", "text_source", "ocr_text")]
+    if any(o.raster != rendered[0].raster or (o.raster is None and _measured(o)) for o in rendered):
         raise IsolationError("WORKER_PROTOCOL")
     applied = next(
         (o.text_source.orientation_applied for o in items if o.kind == "text_source"), None

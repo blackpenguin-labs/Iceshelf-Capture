@@ -4,9 +4,11 @@ import pytest
 
 from iceshelf_capture import orientation_comparison as comparison
 from iceshelf_capture.errors import CaptureError, IsolationError
-from iceshelf_capture.geometry import MAX_SINGLE, expected_size, renderable, single
+from iceshelf_capture.geometry import MAX_SINGLE, expected_size, raster_side, renderable, single
+from iceshelf_capture.models import SourcePage
 from iceshelf_capture.models_observation import ObservationSet, SkewComparison
-from iceshelf_capture.recognition import check_stored_comparison
+from iceshelf_capture.native_raster import page_geometry
+from iceshelf_capture.recognition import check_stored_comparison, plan_jobs
 from iceshelf_capture.recognition_geometry import check_geometry
 from tests.test_orientation_comparison import (
     COMPARED,
@@ -166,6 +168,54 @@ def test_a_box_wider_than_single_precision_is_refused_at_any_resolution():
         update={"media_box": (0, *box[1:]), "crop_box": (0, *box[1:]), "width_px": 50}
     )
     assert renderable(half)
+
+
+def test_a_size_beyond_single_precision_never_becomes_a_number():
+    wide = (-MAX_SINGLE, 0.0, MAX_SINGLE, 100.0)
+    for dpi in (5e-324, 72.0, 1200.0):  # the smallest one scales by zero
+        with pytest.raises(OverflowError):
+            expected_size(wide, 0, dpi)
+    with pytest.raises(OverflowError):
+        raster_side(4 * MAX_SINGLE, 8 * MAX_SINGLE, 1.0)
+    raster = RASTER.model_copy(update={"media_box": wide, "crop_box": wide, "dpi": 5e-324})
+    page = page_items(None, osd=CERTAIN)
+    refused([page[0].model_copy(update={"raster": raster}), *page[1:]], PLAIN)
+    check_geometry([each.model_copy(update={"raster": raster}) for each in page], PLAIN)
+
+
+def test_a_page_too_wide_to_measure_gets_its_own_job():
+    wide = (-MAX_SINGLE, 0.0, MAX_SINGLE, 100.0)
+    pages = tuple(
+        SourcePage(page_id=str(number), page_number=number, media_box=box, rotation_clockwise=0)
+        for number, box in enumerate(((0, 0, 100, 100), wide, (0, 0, 100, 100)), 1)
+    )
+    assert plan_jobs(pages, 72.0) == ((1,), (2,), (3,))
+
+
+def test_a_page_too_wide_to_render_reaches_the_pixel_limit():
+    class Page:
+        def get_rotation(self):
+            return 0
+
+    wide = (-MAX_SINGLE, 0.0, MAX_SINGLE, 100.0)
+    with pytest.raises(IsolationError, match="RESOURCE_LIMIT"):
+        page_geometry(Page(), 72.0, (wide, wide))
+
+
+@pytest.mark.parametrize("kind", ["orientation", "skew", "text_source", "ocr_text"])
+def test_a_record_without_its_raster_is_refused(kind):
+    page = with_skew(page_items(None, osd=CERTAIN))
+    policy = with_skew_rule(PLAIN)
+    check_stored_comparison(stored(page), 1, policy)
+    bare = [
+        each.model_copy(update={"raster": None}) if each.kind == kind else each for each in page
+    ]
+    refused(bare, policy)
+
+
+def test_a_page_whose_records_all_lack_a_raster_holds_no_measurement():
+    page = with_skew(page_items(None, osd=CERTAIN))
+    refused([each.model_copy(update={"raster": None}) for each in page], with_skew_rule(PLAIN))
 
 
 def test_the_records_survive_a_round_trip_through_json():

@@ -51,8 +51,11 @@ def _estimated_pixels(page: SourcePage, dpi: float) -> int:
     """
     x0, y0, x1, y1 = page.media_box
     scale = dpi / 72.0
-    width = raster_side(min(x0, x1), max(x0, x1), scale)
-    return width * raster_side(min(y0, y1), max(y0, y1), scale)
+    try:
+        width = raster_side(min(x0, x1), max(x0, x1), scale)
+        return width * raster_side(min(y0, y1), max(y0, y1), scale)
+    except OverflowError:  # The child decides on the region it renders, in a job of its own.
+        return MAX_JOB_PIXELS + 1
 
 
 def plan_jobs(

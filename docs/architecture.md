@@ -900,7 +900,8 @@ certain OSD result or without OCR is complete and cached as usual.
 
 Two checks hold for every page with or without this section, in worker answers, cached results, and
 stored observations (#89). A page is rendered once, so its orientation, skew, text source, and OCR
-lines name the same raster. The corners of every OCR line show the applied turn, because the text
+lines name the same raster; only the records of a page that the worker limits stopped name none, and
+they hold no measurement. The corners of every OCR line show the applied turn, because the text
 layer takes their order as the writing direction; a raster whose page points cannot carry single
 pixels proves nothing here and is not refused.
 

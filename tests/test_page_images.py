@@ -14,7 +14,7 @@ from pydantic import ValidationError
 
 from iceshelf_capture import page_images
 from iceshelf_capture.errors import IsolationError
-from iceshelf_capture.geometry import pixel_to_point, point_to_pixel
+from iceshelf_capture.geometry import MAX_SINGLE, pixel_to_point, point_to_pixel
 from iceshelf_capture.page_images import (
     image_to_page_points,
     normalized_to_page_points,
@@ -262,6 +262,21 @@ def test_tampered_responses_rejected(marked_pdf, monkeypatch, change):
         response = real_runner(*args, **kwargs)
         assert isinstance(response.result, PageImage)
         return response.model_copy(update={"result": response.result.model_copy(update=change)})
+
+    monkeypatch.setattr(page_images, "run_worker", tamper)
+    with pytest.raises(IsolationError, match="WORKER_PROTOCOL"):
+        render(marked_pdf())
+
+
+def test_a_box_beyond_single_precision_is_no_page_image(marked_pdf, monkeypatch):
+    real_runner = page_images.run_worker
+    wide = (-MAX_SINGLE, 0.0, MAX_SINGLE, 500.0)
+
+    def tamper(*args, **kwargs):
+        response = real_runner(*args, **kwargs)
+        geometry = response.result.geometry.model_copy(update={"crop_box": wide})
+        result = response.result.model_copy(update={"geometry": geometry})
+        return response.model_copy(update={"result": result})
 
     monkeypatch.setattr(page_images, "run_worker", tamper)
     with pytest.raises(IsolationError, match="WORKER_PROTOCOL"):

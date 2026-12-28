@@ -5,6 +5,7 @@ import pytest
 from iceshelf_capture.models_observation import Engine, Observation
 from iceshelf_capture.models_recognition import GeometryRules
 from iceshelf_capture.proposals import propose
+from tests.rasters import LETTER
 from tests.test_proposals import observations, pdf
 from tests.test_proposals import profile as _separator_profile
 
@@ -23,6 +24,7 @@ def evidence(path, policy, candidates, *, separator=False):
                 source_sha256=obs.source_sha256,
                 profile=obs.profile,
                 engine=Engine(name="synthetic", version="1"),
+                raster=LETTER,
                 orientation_degrees=degrees,
                 orientation_confidence=confidence,
                 review=("Uncertain OSD",) if confidence is None or confidence < 10 else (),

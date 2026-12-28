@@ -35,13 +35,12 @@ class RasterGeometry(Record):
 def single(value: float) -> float:
     """``value`` rounded to IEEE 754 single precision (nearest, ties to even), as C ``float``.
 
-    A value beyond the single-precision range is returned unchanged: PDFium's result would
-    be infinite, and the raster limits refuse such a page either way.
+    A value beyond the single-precision range becomes infinite, as in PDFium.
     """
     try:
         (rounded,) = struct.unpack("f", struct.pack("f", value))
-    except OverflowError:
-        return value
+    except OverflowError:  # Python 3.13 and later raise here, 3.12 packs the infinity.
+        return math.copysign(math.inf, value)
     return rounded
 
 
@@ -63,8 +62,13 @@ def raster_side(low: float, high: float, scale: float) -> int:
     difference of two ``float`` values, rounded once to ``float``, is the correctly rounded
     single-precision difference (53 >= 2 * 24 + 2 bits). A side that starts at 0 is the same
     in both precisions.
+
+    A side beyond single precision has no size at any ``scale`` and raises ``OverflowError``.
     """
-    return math.ceil(single(single(high) - single(low)) * scale)
+    side = single(single(high) - single(low))
+    if not math.isfinite(side):
+        raise OverflowError("A page side exceeds single precision.")
+    return math.ceil(side * scale)
 
 
 def expected_size(crop_box: Box, rotation: int, dpi: float) -> tuple[int, int]:
@@ -75,17 +79,18 @@ def expected_size(crop_box: Box, rotation: int, dpi: float) -> tuple[int, int]:
     return (height, width) if rotation in (90, 270) else (width, height)
 
 
-def renderable(geometry: RasterGeometry) -> bool:
-    """Whether the renderer can produce this raster (``native_raster.page_geometry``).
+def was_rendered(geometry: RasterGeometry) -> bool:
+    """Whether a version of this package can have rendered this raster.
 
-    Its boxes hold finite single-precision coordinates. It has a visible region inside the
-    MediaBox, the size that follows from the region, and no more pixels than the raster limits
-    allow.
+    Its boxes are finite. Its visible region lies inside the MediaBox and has a size in single
+    precision, and the raster states that size within the raster limits. Versions before #216
+    rounded a side in another way and can be one pixel off, so this asks for less than
+    ``renderable``.
     """
     media, crop = geometry.media_box, geometry.crop_box
-    width, height = geometry.width_px, geometry.height_px
+    stated = width, height = geometry.width_px, geometry.height_px
     if (
-        not all(abs(value) <= MAX_SINGLE and single(value) == value for value in (*media, *crop))
+        not all(abs(value) <= MAX_SINGLE for value in (*media, *crop))
         or not (media[0] <= crop[0] < crop[2] <= media[2])
         or not (media[1] <= crop[1] < crop[3] <= media[3])
         or max(width, height) > MAX_SIDE_PX
@@ -93,13 +98,29 @@ def renderable(geometry: RasterGeometry) -> bool:
     ):
         return False
     try:
-        return expected_size(crop, geometry.rotation_clockwise, geometry.dpi) == (width, height)
+        size = expected_size(crop, geometry.rotation_clockwise, geometry.dpi)
     except OverflowError:  # two valid coordinates whose distance is not one
         return False
+    return min(size) > 0 and all(abs(a - b) <= 1 for a, b in zip(stated, size, strict=True))
+
+
+def renderable(geometry: RasterGeometry) -> bool:
+    """Whether the renderer can produce this raster now (``native_raster.page_geometry``).
+
+    Its boxes hold single-precision coordinates, and its size is exactly the one that follows
+    from its region.
+    """
+    boxes = (*geometry.media_box, *geometry.crop_box)
+    size = (geometry.width_px, geometry.height_px)
+    return (
+        was_rendered(geometry)
+        and all(single(value) == value for value in boxes)
+        and expected_size(geometry.crop_box, geometry.rotation_clockwise, geometry.dpi) == size
+    )
 
 
 def tells_pixels_apart(geometry: RasterGeometry) -> bool:
-    """Whether ``page-points/1`` carries whole pixels of a ``renderable`` raster there and back.
+    """Whether ``page-points/1`` carries whole pixels of a rendered raster there and back.
 
     Page points count from the MediaBox. Far from it, or on a sliver of a page, one pixel can be
     less than the step between two numbers. Eight steps per pixel leave room for the rounding of

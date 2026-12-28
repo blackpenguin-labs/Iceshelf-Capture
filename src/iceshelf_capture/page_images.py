@@ -62,7 +62,7 @@ def _verify(result: PageImage, digest: str, parameters: PageImageRequest) -> byt
         ):
             raise ValueError
         png = base64.b64decode(result.png, validate=True)
-    except (ValueError, binascii.Error):
+    except (ValueError, OverflowError, binascii.Error):
         raise IsolationError("WORKER_PROTOCOL") from None
     if (
         len(png) > MAX_PNG_BYTES

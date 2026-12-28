@@ -154,7 +154,10 @@ def page_geometry(page: pdfium.PdfPage, dpi: float, boxes: PageBoxes) -> RasterG
     if visible[2] <= visible[0] or visible[3] <= visible[1]:
         raise CaptureError("The CropBox has no visible intersection with the MediaBox.")
     rotation = page.get_rotation() % 360
-    width, height = expected_size(visible, rotation, dpi)
+    try:
+        width, height = expected_size(visible, rotation, dpi)
+    except OverflowError:
+        width = height = math.inf
     if max(width, height) > MAX_SIDE_PX or width * height > MAX_PAGE_PIXELS:
         raise IsolationError("RESOURCE_LIMIT", "Page raster exceeds the per-page pixel limit.")
     return RasterGeometry(

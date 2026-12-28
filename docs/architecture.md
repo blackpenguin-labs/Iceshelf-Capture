@@ -898,6 +898,15 @@ kept. Where a comparison would have been due, the orientation then stays uncerta
 text `OCR comparison stopped at the worker limits`, and the result is not cached; a page with a
 certain OSD result or without OCR is complete and cached as usual.
 
+These checks hold for every page with or without this section, in worker answers, cached results,
+and stored observations (#89). A page is rendered once, so its orientation, skew, text source, and
+OCR lines name the same raster, whose region lies inside the MediaBox and gives its size; only the
+records of a page that the worker limits stopped name none, and they hold no measurement. The text
+source names the turn that the orientation proves, or none when the orientation is unknown, and then
+there is no skew angle either. The corners of every OCR line show the applied turn, because the text layer takes
+their order as the writing direction; a raster whose page points cannot carry single pixels proves
+nothing about this order.
+
 Measured on synthetic pages at 300 dpi (Tesseract 5.3.4): a receipt or letter takes 0.3 to 1.2
 seconds longer; a page full of 7-point text takes 13 seconds instead of 7, and 19 seconds when it
 lies sideways.
@@ -950,12 +959,13 @@ neither a correction nor a notice, as before.
 
 The skew observation keeps both measurements in `skew_comparison`. The parent derives the angle and
 the review from them again and rejects a worker answer or a cache entry that contradicts them or
-lacks them. One answer has no measurement to check: when the layout analysis returns an angle outside
-±45° or no number, the page is reviewed as `Skew outside supported range [-45, 45]`. The parent
-takes this as stated, as before, because it can only withhold an angle and never set one. `propose`
-and the text-layer plan reject a stored set that contradicts its measurements or does not name their
-page, on every page, also one that the proposal excludes. A page that the worker limits stopped has no angle and
-no measurement. Stored sets from before this field stay valid.
+lacks them. One answer has no measurement to check: when the layout analysis returns an angle
+outside ±45° or a value that is not finite, the page is reviewed as `Skew outside supported range
+[-45, 45]`. The parent takes this as stated, as before, because it can only withhold an angle and
+never set one. `propose` and the text-layer plan reject a stored set that contradicts its
+measurements or does not name their page, on every page, also one that the proposal excludes. A page
+that the worker limits stopped has no angle and no measurement. Stored sets from before this field
+stay valid.
 
 `corpus.eval_skew` measures six page kinds, clean and with blur, noise, low contrast and JPEG
 artifacts, turned by 0, 1, 2, 3, 4, 5, 7 and 10 degrees in both directions, at 200 dpi (Tesseract

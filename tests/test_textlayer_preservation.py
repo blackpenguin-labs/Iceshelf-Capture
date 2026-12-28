@@ -66,9 +66,11 @@ def test_mixed_hybrid_incomplete_and_annotations(request, tmp_path):
         for o in raw["observations"]
         if o["source_page_id"] != last_id or o["kind"] == "text_source"
     ]
-    next(o for o in raw["observations"] if o["source_page_id"] == last_id)["text_source"][
-        "status"
-    ] = "incomplete"
+    stopped = next(o for o in raw["observations"] if o["source_page_id"] == last_id)
+    stopped["raster"] = None  # as the parent records a page that the worker limits stopped
+    stopped["text_source"].update(
+        page_class=None, character_count=None, image_coverage=None, status="incomplete"
+    )
     observation = tmp_path / "observations.json"
     observation.write_text(json.dumps(raw))
     run = tmp_path / "run"

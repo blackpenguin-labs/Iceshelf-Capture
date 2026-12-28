@@ -4,6 +4,7 @@ import math
 
 from iceshelf_capture import orientation_comparison
 from iceshelf_capture.errors import IsolationError
+from iceshelf_capture.geometry import renderable, tells_pixels_apart
 from iceshelf_capture.models_observation import Observation
 from iceshelf_capture.ocr_limits import OVERFLOW
 
@@ -31,24 +32,28 @@ def _check_comparison(item, items, profile, applied, incomplete):
     """The comparison is present exactly when it was due and describes this page's own text."""
     rules, found = profile.geometry, item.orientation_comparison
     stopped = orientation_comparison.STOPPED in item.review
-    due = (
+    uncertain = (
         rules.ocr_comparison is not None
         and not orientation_comparison.osd_known(item, rules)
         and not incomplete
         and any(o.kind == "text_source" and o.text_source.decision == "ocr" for o in items)
     )
+    if uncertain:
+        source = next(o for o in items if o.kind == "text_source")
+        if (
+            source.raster != item.raster
+            or item.raster.dpi != profile.dpi
+            or not renderable(item.raster)
+        ):
+            raise IsolationError("WORKER_PROTOCOL")
+    due = uncertain and tells_pixels_apart(item.raster)
     if (found is not None) != (due and not stopped) or (stopped and not due):
         raise IsolationError("WORKER_PROTOCOL")
     if found is None:
         return
     lines = [o for o in items if o.kind == "ocr_text"]
-    source = next(o for o in items if o.kind == "text_source")  # there, because it was due
-    if (
-        source.raster != item.raster
-        or item.raster.dpi != profile.dpi
-        or not orientation_comparison.matches_page(
-            item, applied, lines, truncated=OVERFLOW in source.review
-        )
+    if not orientation_comparison.matches_page(
+        item, applied, lines, truncated=OVERFLOW in source.review
     ):
         raise IsolationError("WORKER_PROTOCOL")
 

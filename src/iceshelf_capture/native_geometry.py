@@ -4,6 +4,7 @@ import math
 
 from PIL import Image
 
+from iceshelf_capture.geometry import tells_pixels_apart
 from iceshelf_capture.models_observation import Observation
 from iceshelf_capture.ocr_limits import OVERFLOW
 from iceshelf_capture.orientation_comparison import STOPPED, UNDECIDED, UNKNOWN, compare, measure
@@ -52,9 +53,10 @@ def observe(image, geometry, context, osd, layout, *, read=None, stopped=False):
         known = detected is not None and confidence >= rules.min_orientation_confidence
         correction = detected if known else 0
         evidence, review = {}, () if known else (UNKNOWN,)
-        if not known and stopped:
+        comparable = not known and tells_pixels_apart(geometry)
+        if comparable and stopped:
             review = (UNKNOWN, STOPPED)
-        elif not known and read is not None:
+        elif comparable and read is not None:
             found = compare(measured, rules.ocr_comparison)
             evidence = {"orientation_comparison": found}
             known = found.orientation_degrees is not None

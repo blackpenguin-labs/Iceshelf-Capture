@@ -208,12 +208,15 @@ def check_stored_comparison(result: ObservationSet, page: int, profile) -> None:
     enabled = profile.geometry is not None and profile.geometry.ocr_comparison is not None
     if not enabled and all(o.orientation_comparison is None for o in items):
         return
-    if not items and page not in result.pages:
+    covered = page in result.pages
+    if not items and not covered:
         return  # The set does not cover this page; its reader reports that.
     sources = [o for o in items if o.kind == "text_source"]
     incomplete = any(o.text_source.status == "incomplete" for o in sources)
     single = result.model_copy(update={"pages": (page,), "observations": items})
     try:
+        if not covered:
+            raise IsolationError("WORKER_PROTOCOL")  # observations of a page it does not name
         if incomplete:
             source = sources[0]
             check_geometry(items, profile)

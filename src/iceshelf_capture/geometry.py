@@ -20,6 +20,8 @@ from iceshelf_capture.models import Record
 
 Box = tuple[float, float, float, float]  # PDF user space: x0, y0, x1, y1 (y upward)
 Point = tuple[float, float]
+MAX_EDGE = 2.0**40  # page points beyond this are too coarse to tell pixels apart
+MAX_SINGLE = (2 - 2**-23) * 2.0**127  # the largest finite IEEE 754 single-precision value
 
 
 class RasterGeometry(Record):
@@ -77,23 +79,30 @@ def expected_size(crop_box: Box, rotation: int, dpi: float) -> tuple[int, int]:
 def renderable(geometry: RasterGeometry) -> bool:
     """Whether the renderer can produce this raster (``native_raster.page_geometry``).
 
-    It has a visible region inside a finite MediaBox, the size that follows from the region,
-    and no more pixels than the raster limits allow.
+    Its boxes hold finite single-precision coordinates. It has a visible region inside the
+    MediaBox, the size that follows from the region, and no more pixels than the raster limits
+    allow.
     """
     media, crop = geometry.media_box, geometry.crop_box
     width, height = geometry.width_px, geometry.height_px
     if (
-        not all(math.isfinite(value) for value in (*media, *crop))
+        not all(abs(value) <= MAX_SINGLE and single(value) == value for value in (*media, *crop))
         or not (media[0] <= crop[0] < crop[2] <= media[2])
         or not (media[1] <= crop[1] < crop[3] <= media[3])
         or max(width, height) > MAX_SIDE_PX
         or width * height > MAX_PAGE_PIXELS
     ):
         return False
-    try:
-        return expected_size(crop, geometry.rotation_clockwise, geometry.dpi) == (width, height)
-    except OverflowError:  # finite coordinates whose difference is not
-        return False
+    return expected_size(crop, geometry.rotation_clockwise, geometry.dpi) == (width, height)
+
+
+def tells_pixels_apart(geometry: RasterGeometry) -> bool:
+    """Whether ``page-points/1`` carries whole pixels of this raster there and back.
+
+    Page points count from the MediaBox. An edge far beyond any real page leaves too few digits
+    for the pixels of the visible region; at ``MAX_EDGE`` a point still has 4096 steps.
+    """
+    return all(abs(value) <= MAX_EDGE for value in geometry.media_box)
 
 
 def _unrotated(geometry: RasterGeometry) -> tuple[float, float, float, float]:

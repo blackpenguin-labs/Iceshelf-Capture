@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from corpus.eval_orientation import judged, summarize
 from iceshelf_capture import orientation_comparison as comparison
 from iceshelf_capture.errors import IsolationError
-from iceshelf_capture.geometry import RasterGeometry, original_pixel, quad_to_points
+from iceshelf_capture.geometry import MAX_EDGE, RasterGeometry, original_pixel, quad_to_points
 from iceshelf_capture.models_observation import (
     Engine,
     Observation,
@@ -203,12 +203,12 @@ def item(kind, **fields):
     )
 
 
-def line(turn, *, value="Rechnung", confidence=0.9, box=(10, 20, 90, 31)):
+def line(turn, *, value="Rechnung", confidence=0.9, box=(10, 20, 90, 31), raster=RASTER):
     """A line that OCR read in ``box`` after turning the page clockwise by ``turn``."""
     x0, y0, x1, y1 = box
     corners = ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
-    placed = (original_pixel(p, RASTER.width_px, RASTER.height_px, turn) for p in corners)
-    location = quad_to_points(RASTER, tuple(placed))
+    placed = (original_pixel(p, raster.width_px, raster.height_px, turn) for p in corners)
+    location = quad_to_points(raster, tuple(placed))
     return item("ocr_text", value=value, confidence=confidence, location=location)
 
 
@@ -426,7 +426,10 @@ def test_the_evaluation_fails_when_a_page_lost_its_comparison():
             "width_px": 7500,
             "height_px": 7500,
         },
-        # Finite coordinates whose size is not finite.
+        # Coordinates beyond single precision, in which the renderer holds the boxes.
+        {"media_box": (0, 0, 1e40, 200)},
+        {"media_box": (0, 0, 100.1, 200)},
+        {"media_box": (-3.41e38, 0, 100, 200)},
         {"media_box": (0, 0, 1e308, 200), "crop_box": (0, 0, 1e308, 200)},
         {"media_box": (-1e308, 0, 1e308, 200), "crop_box": (-1e308, 0, 1e308, 200)},
         {"rotation_clockwise": 90},
@@ -454,3 +457,38 @@ def test_the_text_source_and_the_comparison_name_the_same_raster(raster):
     items[1] = items[1].model_copy(update={"raster": raster})
     with pytest.raises(IsolationError, match="WORKER_PROTOCOL"):
         check_geometry(items, COMPARED)
+
+
+def on(raster, page):
+    return [each.model_copy(update={"raster": raster}) for each in page]
+
+
+@pytest.mark.parametrize("turn, found", [(180, UPSIDE_DOWN), (90, SIDEWAYS)])
+@pytest.mark.parametrize("edge", [2.0**32, MAX_EDGE])
+def test_a_distant_mediabox_edge_does_not_refuse_an_honest_page(turn, found, edge):
+    raster = RASTER.model_copy(update={"media_box": (0, 0, 100, edge)})
+    lines = [line(turn, raster=raster)] * 5
+    if turn == 90:
+        lines.append(line(turn, raster=raster, **CROSSWISE))
+    check_geometry(on(raster, page_items(found, applied=turn, lines=lines)), COMPARED)
+
+
+@pytest.mark.parametrize("media", [(0, 0, 100, 2.0**41), (-(2.0**60), 0, 100, 200)])
+def test_page_points_too_coarse_for_pixels_leave_the_page_uncertain(media):
+    raster = RASTER.model_copy(update={"media_box": media})
+    check_geometry(on(raster, page_items(None, applied=0, review=REVIEW)), COMPARED)
+    for page in (
+        page_items(),
+        page_items(UNDECIDED, applied=0, review=REVIEW),
+        page_items(None, applied=0, review=(*REVIEW, comparison.STOPPED)),
+    ):
+        with pytest.raises(IsolationError, match="WORKER_PROTOCOL"):
+            check_geometry(on(raster, page), COMPARED)
+
+
+@pytest.mark.parametrize("media", [(0, 0, 100, 1e40), (0, 0, 100, INF), (0, 0, 100, 2.0**60 + 1e9)])
+def test_an_impossible_raster_does_not_excuse_a_missing_comparison(media):
+    raster = RASTER.model_copy(update={"media_box": media})
+    for review in (REVIEW, (*REVIEW, comparison.STOPPED)):
+        with pytest.raises(IsolationError, match="WORKER_PROTOCOL"):
+            check_geometry(on(raster, page_items(None, applied=0, review=review)), COMPARED)

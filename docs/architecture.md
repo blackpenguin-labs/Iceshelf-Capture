@@ -867,6 +867,9 @@ OSD result is read once, as before. The rule `ocr-comparison/1`:
 5. A reading that hit the OCR output bound (`truncated`) covers only a part of the page. With one
    such reading the page stays undecided.
 
+A page with a MediaBox edge more than 2^40 points from the origin is not compared and stays
+uncertain, as without the option: its page points are too coarse to carry the line boxes.
+
 A decided page is processed as if OSD had been certain: the raster is turned, the winning reading
 becomes the page text without another pass, skew is measured, and for a correction other than 0
 `propose` adds the `rotate` action with this evidence. An undecided page behaves as without the
@@ -881,8 +884,9 @@ the page's OCR lines: their text, confidences, and corners on the upright raster
 the stored numbers. The other readings leave no lines behind, so their numbers are the worker's
 word. These checks hold for worker answers, for cached results, and again when `propose` or a
 text-layer plan takes up stored observations of a profile with this section; `propose` checks the
-pages it keeps, not excluded separator sheets and blank pages. A successful worker answer never
-calls a page incomplete, and it holds a comparison only if the request allowed one. A stored
+pages it keeps, not excluded separator sheets and blank pages. Observations of a page that the set
+does not name are refused too. A successful worker answer never calls a page incomplete, and it
+holds a comparison only if the request allowed one. A stored
 incomplete page is taken up only as the parent records it: without lines, turn, or angle.
 
 A page is read up to three times, so a job of such a profile holds one page instead of two. If it

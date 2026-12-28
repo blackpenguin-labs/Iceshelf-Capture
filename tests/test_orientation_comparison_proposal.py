@@ -23,7 +23,7 @@ from tests.test_proposals import profile as _separator_profile
 separator_profile = _separator_profile
 
 
-def proposal(tmp_path, base, items, pages=1):
+def proposal(tmp_path, base, items, pages=1, named=(1,)):
     policy = base.model_copy(
         update={
             "geometry": GeometryRules(skew=False, ocr_comparison=RULES),
@@ -39,7 +39,7 @@ def proposal(tmp_path, base, items, pages=1):
         "profile": obs.profile,
     }
     found = tuple(each.model_copy(update=binding) for each in items)
-    obs = obs.model_copy(update={"observations": (*obs.observations, *found)})
+    obs = obs.model_copy(update={"pages": named, "observations": (*obs.observations, *found)})
     return propose([path], [obs], policy)
 
 
@@ -116,3 +116,11 @@ def test_a_page_that_the_set_does_not_cover_is_reported_and_not_refused(
         ("missing_observations", None),
         ("uncertain_orientation", "input-1:page:2"),
     }
+
+
+@pytest.mark.parametrize("items", [page_items(), page_items(UNDECIDED, applied=0, review=REVIEW)])
+def test_observations_of_a_page_that_the_set_does_not_name_are_refused(
+    tmp_path, separator_profile, items
+):
+    with pytest.raises(CaptureError, match="[Oo]rientation evidence"):
+        proposal(tmp_path, separator_profile, items, pages=2, named=(2,))

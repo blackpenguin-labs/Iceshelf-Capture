@@ -91,6 +91,24 @@ class OrientationComparison(Record):
     orientation_degrees: Literal[0, 90, 180, 270] | None = None
 
 
+# The projection profile looks for the skew within this many degrees.
+PROFILE_LIMIT = 12.0
+
+
+class SkewComparison(Record):
+    """Two independent measurements of the page skew, as clockwise corrections (#88)."""
+
+    rule: Literal["skew-comparison/1"] = "skew-comparison/1"
+    # Tesseract's layout analysis; None when it found no text lines.
+    layout_degrees: Annotated[float, Field(ge=-45, le=45)] | None
+    # The angle at which the ink falls into the sharpest pixel rows.
+    profile_degrees: float = Field(ge=-PROFILE_LIMIT, le=PROFILE_LIMIT)
+    # Its row contrast as a multiple of the usual one, 0 on a page without ink.
+    distinctness: float = Field(ge=0, allow_inf_nan=False)
+    # The strongest other direction, as a share of the best one.
+    rival: float = Field(ge=0, le=1)
+
+
 class Observation(Record):
     schema_version: Literal["observation/1"] = "observation/1"
     kind: Literal[
@@ -114,6 +132,10 @@ class Observation(Record):
     orientation_comparison: OrientationComparison | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # The measurements behind the skew; absent in artifacts from before #88, which stay valid.
+    skew_comparison: SkewComparison | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     confidence: Annotated[float, Field(ge=0, le=1)] | None = None
     review: tuple[Annotated[str, StringConstraints(max_length=256)], ...] = ()
     text_source: TextSource | None = None
@@ -128,6 +150,8 @@ class Observation(Record):
             or self.orientation_comparison is not None
         ):
             raise ValueError("Only orientation observations may have OSD fields.")
+        if self.kind != "skew" and self.skew_comparison is not None:
+            raise ValueError("Only skew observations may have a skew comparison.")
         if (
             self.kind == "orientation"
             and (self.orientation_degrees is None or self.orientation_confidence is None)

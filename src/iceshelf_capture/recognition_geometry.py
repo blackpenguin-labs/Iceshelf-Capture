@@ -7,6 +7,7 @@ from iceshelf_capture.errors import IsolationError
 from iceshelf_capture.geometry import renderable, tells_pixels_apart
 from iceshelf_capture.models_observation import Observation
 from iceshelf_capture.ocr_limits import OVERFLOW
+from iceshelf_capture.skew_comparison import ORIENTATION_UNKNOWN, OUTSIDE, decide
 
 
 def incomplete_geometry(profile, digest, page, ref, engine, code):
@@ -58,7 +59,29 @@ def _check_comparison(item, items, profile, applied, incomplete):
         raise IsolationError("WORKER_PROTOCOL")
 
 
-def check_geometry(items, profile):
+def _check_skew(item, rules, known, incomplete, stored):
+    """The angle and the reason are exactly what the two measurements of the page decide.
+
+    A stored set may come from a version without the measurements (before #88); a worker reply
+    and a cache entry may not.
+    """
+    found = item.skew_comparison
+    if found is not None:
+        if not known or (item.skew_degrees, item.review) != _decided(found, rules):
+            raise IsolationError("WORKER_PROTOCOL")
+    elif not stored and (
+        item.skew_degrees is not None
+        or not (incomplete or item.review == ((OUTSIDE,) if known else (ORIENTATION_UNKNOWN,)))
+    ):
+        raise IsolationError("WORKER_PROTOCOL")
+
+
+def _decided(found, rules):
+    degrees, reason = decide(found, rules.max_skew_degrees)
+    return degrees, (reason,) if reason else ()
+
+
+def check_geometry(items, profile, *, stored=False):
     rules = profile.geometry
     incomplete = any(
         o.kind == "text_source" and o.text_source.status == "incomplete" for o in items
@@ -94,6 +117,7 @@ def check_geometry(items, profile):
         if angle is None or not math.isfinite(angle) or abs(angle) > rules.max_skew_degrees:
             if not item.review:
                 raise IsolationError("WORKER_PROTOCOL")
+        _check_skew(item, rules, known, incomplete, stored)
     for source in (o for o in items if o.kind == "text_source"):
         if source.text_source.orientation_applied != correction:
             raise IsolationError("WORKER_PROTOCOL")

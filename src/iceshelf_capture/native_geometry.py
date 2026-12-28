@@ -5,9 +5,11 @@ import math
 from PIL import Image
 
 from iceshelf_capture.geometry import tells_pixels_apart
-from iceshelf_capture.models_observation import Observation
+from iceshelf_capture.models_observation import Observation, SkewComparison
+from iceshelf_capture.native_skew import profile_skew
 from iceshelf_capture.ocr_limits import OVERFLOW
 from iceshelf_capture.orientation_comparison import STOPPED, UNDECIDED, UNKNOWN, compare, measure
+from iceshelf_capture.skew_comparison import ORIENTATION_UNKNOWN, OUTSIDE, decide
 
 
 def turn_upright(image, degrees):
@@ -18,6 +20,28 @@ def turn_upright(image, degrees):
         270: Image.Transpose.ROTATE_90,
     }
     return image.transpose(method[degrees]) if degrees else image
+
+
+def _skew(upright, geometry, layout, rules, known):
+    """The fields of the skew observation; nothing is measured on a page of unknown direction."""
+    if not known:
+        return {"review": (ORIENTATION_UNKNOWN,)}
+    angle = layout.skew(upright, geometry.dpi)
+    if angle is not None:
+        if not math.isfinite(angle) or abs(angle) > 45.0 + 1e-5:
+            return {"review": (OUTSIDE,)}
+        # c_float radians can overshoot the degree boundary by a few ulps.
+        angle = max(-45.0, min(45.0, angle))
+    profile, distinctness, rival = profile_skew(upright)
+    found = SkewComparison(
+        layout_degrees=angle, profile_degrees=profile, distinctness=distinctness, rival=rival
+    )
+    degrees, reason = decide(found, rules.max_skew_degrees)
+    return {
+        "skew_degrees": degrees,
+        "skew_comparison": found,
+        "review": (reason,) if reason else (),
+    }
 
 
 def observe(image, geometry, context, osd, layout, *, read=None, stopped=False):
@@ -74,26 +98,5 @@ def observe(image, geometry, context, osd, layout, *, read=None, stopped=False):
         )
     upright = turn_upright(image, correction)
     if rules.skew:
-        angle = layout.skew(upright, geometry.dpi) if known else None
-        reason = (
-            "Orientation unknown; skew not measured"
-            if not known
-            else "No text lines for skew measurement"
-            if angle is None
-            else "Skew exceeds maximum degrees"
-            if abs(angle) > rules.max_skew_degrees
-            else None
-        )
-        if angle is not None:
-            if not math.isfinite(angle) or abs(angle) > 45.0 + 1e-5:
-                angle, reason = None, "Skew outside supported range [-45, 45]"
-            else:
-                # c_float radians can overshoot the degree boundary by a few ulps.
-                angle = max(-45.0, min(45.0, angle))
-                reason = (
-                    "Skew exceeds maximum degrees" if abs(angle) > rules.max_skew_degrees else None
-                )
-        observations.append(
-            item("skew", layout, skew_degrees=angle, review=(reason,) if reason else ())
-        )
+        observations.append(item("skew", layout, **_skew(upright, geometry, layout, rules, known)))
     return observations, upright, correction

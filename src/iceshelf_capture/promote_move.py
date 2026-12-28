@@ -221,12 +221,15 @@ class Handover:
             ],
         }
 
-    def promote(self, record: PromoteReceipt) -> PromoteReceipt:
+    def promote(
+        self, record: PromoteReceipt, check: Callable[[], None] = lambda: None
+    ) -> PromoteReceipt:
         name, hidden = record.staging_name, ".spcap-promote-" + record.id
         final = "scan-" + record.id
         # Refuse a known conflict before taking the source out of staging.
         if exists(self.spool, final) or exists(self.spool, hidden):
             raise CaptureError("A promotion destination already exists.")
+        check()  # the caller's last chance to refuse: the receipt starts the handover
         self.receipt(record)
         fault_point("promote-after-receipt")
         os.mkdir(hidden, 0o700, dir_fd=self.spool)

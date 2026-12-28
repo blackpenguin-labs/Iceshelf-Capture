@@ -366,7 +366,8 @@ class Client:
             finally:
                 if timer is not None:
                     timer.cancel()
-                    timer.join()
+                    if timer.is_alive():  # a stop signal can arrive before its start
+                        timer.join()
                 if response is not None:
                     response.close()
                 connection.close()

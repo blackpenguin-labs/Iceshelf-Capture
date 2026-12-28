@@ -6,13 +6,15 @@ notices it at defined points, so no signal can fall between the create answer an
 
 import errno
 import json
+import os
 import signal
+import threading
 
 import pytest
 from typer.testing import CliRunner
 
+from iceshelf_capture import escl_protocol, worker_runner
 from iceshelf_capture import escl_pull as pull_module
-from iceshelf_capture import worker_runner
 from iceshelf_capture.cli import app
 from iceshelf_capture.errors import IsolationError
 from iceshelf_capture.escl_protocol import JOB_MAY_REMAIN, Client, ProtocolError
@@ -111,6 +113,30 @@ def test_after_a_document_was_stored(roots, tls_material, at, signum):
     assert quarantined(report) == ["transport_error"]
 
 
+def test_before_a_deadline_timer_starts(roots, tls_material, at, signum):
+    at(escl_protocol, "start_helper_thread")
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+        code, report, methods = pull(sim, roots)
+    assert_stopped(roots, signum, code, report)
+    assert methods == []
+
+
+def test_before_the_deadline_timer_of_the_download_starts(roots, tls_material, signum, monkeypatch):
+    real = escl_protocol.start_helper_thread
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+
+        def signalled(thread):
+            created = any(request.method == "POST" for request in sim.requests)
+            if created and threading.current_thread() is threading.main_thread():
+                signal.raise_signal(signum)
+            real(thread)
+
+        monkeypatch.setattr(escl_protocol, "start_helper_thread", signalled)
+        code, report, methods = pull(sim, roots)
+    assert_stopped(roots, signum, code, report)
+    assert methods.count("DELETE") == 1
+
+
 @pytest.mark.parametrize("scenario", [e1_one_sheet, e3_panel_cancel])
 def test_during_the_delete(roots, tls_material, at, signum, scenario):
     replay = scenario()
@@ -160,6 +186,29 @@ def test_a_failed_listing_does_not_hide_the_signal(roots, tls_material, signum, 
     assert methods.count("DELETE") == 1
 
 
+def test_a_failed_delete_is_reported_when_the_listing_fails_too(
+    roots, tls_material, signum, monkeypatch
+):
+    real, refused = pull_module.list_directory, []
+
+    def refuse(client, job):
+        refused.append(job)
+        raise ProtocolError("DELETE returned HTTP 500.")
+
+    def failing(fd):
+        if refused:
+            signal.raise_signal(signum)
+            raise OSError(errno.EIO, "synthetic")
+        return real(fd)
+
+    monkeypatch.setattr(Client, "delete", refuse)
+    monkeypatch.setattr(pull_module, "list_directory", failing)
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+        code, report, _ = pull(sim, roots)
+    assert_stopped(roots, signum, code, report)
+    assert report["error"].endswith(f"EIO {JOB_MAY_REMAIN}")
+
+
 def test_during_the_inspection(roots, tls_material, at, signum):
     at(worker_runner, "inventory_snapshot_result")
     with EsclSimulator(e1_one_sheet(), tls_material) as sim:
@@ -167,6 +216,52 @@ def test_during_the_inspection(roots, tls_material, at, signum):
     assert_stopped(roots, signum, code, report)
     assert methods.count("DELETE") == 1
     assert quarantined(report) == ["transport_error"]
+
+
+def test_a_running_inspection_ends_at_once(roots, tls_material, at, signum, monkeypatch):
+    at(worker_runner, "_exchange")
+    monkeypatch.setattr(worker_runner, "_classify", lambda *_: pytest.fail("not stopped"))
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+        code, report, _ = pull(sim, roots)
+    assert_stopped(roots, signum, code, report)
+    assert quarantined(report) == ["transport_error"]
+
+
+def test_the_worker_cleanup_is_not_interrupted(roots, tls_material, signum, monkeypatch):
+    real, killed = os.killpg, []
+
+    def signalled(group, number):
+        signal.raise_signal(signum)
+        killed.append(number)
+        real(group, number)
+
+    monkeypatch.setattr(worker_runner.os, "killpg", signalled)
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+        code, report, _ = pull(sim, roots)
+    assert_stopped(roots, signum, code, report)
+    assert killed == [signal.SIGKILL]
+
+
+@pytest.mark.parametrize("delete_fails", [False, True])
+def test_during_the_quarantine(roots, tls_material, at, signum, monkeypatch, delete_fails):
+    def ended(*args, **kwargs):
+        raise IsolationError("WORKER_CRASH", "synthetic")
+
+    def refused(client, job):
+        raise ProtocolError("DELETE returned HTTP 500.")
+
+    monkeypatch.setattr(worker_runner, "inventory_snapshot_result", ended)
+    if delete_fails:
+        monkeypatch.setattr(Client, "delete", refused)
+    at(pull_module.Handover, "quarantine_file")
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+        code, report, _ = pull(sim, roots)
+    assert_stopped(roots, signum, code, report)
+    if delete_fails:
+        assert report["error"].endswith(f"DELETE returned HTTP 500. {JOB_MAY_REMAIN}")
+    else:
+        assert report["error"].endswith(" WORKER_CRASH")
+        assert quarantined(report) == ["inspect_failed"]
 
 
 @pytest.mark.parametrize("code", ["WORKER_CRASH", "ISOLATION_UNAVAILABLE"])
@@ -201,8 +296,11 @@ def test_a_failed_inspection_does_not_hide_the_signal(
         assert not list(roots[0].iterdir())
 
 
-def test_right_before_the_hand_over(roots, tls_material, at, signum):
-    at(pull_module, "sha256")
+@pytest.mark.parametrize(
+    "step", [(pull_module, "sha256"), (pull_module.Handover, "promote")], ids=lambda step: step[1]
+)
+def test_right_before_the_hand_over(roots, tls_material, at, signum, step):
+    at(*step)
     with EsclSimulator(e1_one_sheet(), tls_material) as sim:
         code, report, _ = pull(sim, roots)
     assert_stopped(roots, signum, code, report)
@@ -210,7 +308,7 @@ def test_right_before_the_hand_over(roots, tls_material, at, signum):
 
 
 def test_a_started_hand_over_is_finished_and_reported(roots, tls_material, at, signum):
-    at(pull_module.Handover, "promote")
+    at(pull_module.Handover, "receipt")  # the durable record that starts the hand-over
     with EsclSimulator(e1_one_sheet(), tls_material) as sim:
         code, report, _ = pull(sim, roots)
     assert (code, report["outcome"]) == (0, "promoted"), report

@@ -215,8 +215,8 @@ def accept(staging, handover, names, evidence, mode, stop):
         with os.fdopen(fd, "rb") as stream:
             data = stream.read(pdf_io.MAX_INPUT_BYTES + 1)
         try:
-            with stop.interruptible():
-                result = worker_runner.inventory_snapshot_result(data, mode=mode)
+            # The runner checks between its steps, so a stop never cuts its cleanup short.
+            result = worker_runner.inventory_snapshot_result(data, mode=mode, check=stop.check)
         except StopRequested:
             raise
         except IsolationError as exc:
@@ -247,9 +247,11 @@ def accept(staging, handover, names, evidence, mode, stop):
         page_count=result.inventory.source.page_count,
         state="promoting",
     )
-    stop.check()  # the last point: a started hand-over is finished and reported as such
     try:
-        return handover.promote(record), None, None
+        # The last point: a started hand-over is finished and reported as what it became.
+        return handover.promote(record, stop.check), None, None
+    except StopRequested:
+        raise
     except CaptureError:
         quarantined = handover.quarantine_file(
             name, record.identity, "handover_failed", record=record
@@ -273,6 +275,7 @@ def pull_job(
     settings = scan_settings(duplex, resolution, color, region=region)
     with stop.interruptible():
         initial = client.status()
+    stop.check()
     if initial.state != "Idle" or initial.adf_state != "ScannerAdfLoaded":
         return EsclReport(outcome="refused", reason="precheck", adf_states=(initial.adf_state,))
     job = client.create(settings, stop.interruptible)
@@ -299,7 +302,7 @@ def pull_job(
             reason = "transport_error"
     finally:
         evidence.stop.set()
-        if evidence.thread.ident is not None:
+        if evidence.thread.is_alive():
             evidence.thread.join()
         try:
             client.delete(job)
@@ -307,7 +310,13 @@ def pull_job(
         except (CaptureError, OSError) as exc:
             error = describe(exc)
             reason = reason or "transport_error"
-    listed = sorted(name for name in list_directory(staging) if not name.startswith("."))
+    kept = "" if deleted else f" {JOB_MAY_REMAIN}"
+    try:
+        listed = sorted(name for name in list_directory(staging) if not name.startswith("."))
+    except OSError as exc:
+        if deleted:
+            raise
+        raise ProtocolError(f"{describe(exc)}{kept}") from exc
     names = listed
     if downloaded is not None:
         if sorted(downloaded) != listed or len(downloaded) != len(sizes):
@@ -325,9 +334,6 @@ def pull_job(
                 receipt, reason, detail = accept(staging, handover, names, evidence, mode, stop)
         except StopRequested:
             reason = "transport_error"
-            error = stop.explain(error)
-            if not deleted:
-                error = f"{error} {JOB_MAY_REMAIN}"
         error = detail if detail else error
         if reason == "handover_failed":
             quarantined.append(receipt)
@@ -339,9 +345,15 @@ def pull_job(
     except IsolationError as exc:
         # The downloaded scan stays in STATE/downloads; the next run quarantines it as
         # `interrupted`. Nothing is handed over.
-        reason, error = "inspect_unavailable", stop.explain(exc.code)
+        reason, error = "inspect_unavailable", exc.code
     except (CaptureError, OSError) as exc:
-        raise ProtocolError(f"Document handover or quarantine failed: {describe(exc)}") from exc
+        error = f"Document handover or quarantine failed: {describe(exc)}{kept}"
+        raise ProtocolError(error) from exc
+    if stop.message is not None and receipt is None and reason != "handover_failed":
+        # No hand-over started, so the stop decides the outcome, also when it arrived last.
+        error = f"{stop.explain(error)}{kept}"
+        if reason != "inspect_unavailable":
+            reason = "transport_error"
     final = evidence.jobs[-1] if evidence.jobs else None
     if reason in {"transport_error", "inspect_unavailable"}:
         outcome = "failed"

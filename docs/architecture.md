@@ -1336,18 +1336,21 @@ stays network-free.
   after the device may have accepted the job (timeout, stop signal, missing or unsafe `Location`),
   no `DELETE` is sent and the error ends with `The scan job may remain on the device.`
 - **Stop signals.** The handler only records `SIGTERM` or `SIGINT`; it raises solely inside the
-  blocking parts (the first status request, the create request, the download, and the isolated
-  inspect), at most once, so a later signal does not interrupt the cleanup. Everywhere else the
-  pull checks the record at defined points. A signal between the create answer and the download
-  is therefore raised where the `DELETE` follows (#84), and every stop before the hand-over is
-  reported as `failed` with reason `transport_error` and the signal's name, with either a
-  `DELETE` or the notice above; completed documents go to the quarantine. If the isolation itself
-  is unavailable the reason stays `inspect_unavailable`, and the error still names the signal. A
-  started hand-over is finished and reported as what it became. The helper threads (the status
-  poller and every request's deadline timer) start with both signals blocked, so the kernel
-  delivers them only to the main thread and a blocking `NextDocument` read ends at once. The
-  `DELETE` that follows is bounded by `--timeout`, not by `--document-timeout` (#210). The
-  CLI installs the handler; a library host passes a `StopRequest` and installs its `receive`.
+  blocking requests (the first status request, the create request, and the download), at most
+  once, so a later signal does not interrupt the cleanup. The isolated inspect checks the record
+  while its worker runs and then ends the worker's process group; everywhere else the pull checks
+  it at defined points. A signal between the create answer and the download is therefore raised
+  where the `DELETE` follows (#84). Every stop before the hand-over is reported as `failed` with
+  reason `transport_error` and the signal's name, also when it arrives during the quarantine; the
+  request log then holds a `DELETE`, or the error ends with the notice above. Completed documents
+  go to the quarantine. If the isolation itself is unavailable the reason stays
+  `inspect_unavailable`, and the error still names the signal. The hand-over starts with its first
+  durable receipt, right after the last check: from there it is finished and reported as what it
+  became. The helper threads (the status poller and every request's deadline timer) start with
+  both signals blocked, so the kernel delivers them only to the main thread and a blocking
+  `NextDocument` read ends at once. The `DELETE` that follows is bounded by `--timeout`, not by
+  `--document-timeout` (#210). The CLI installs the handler; a library host passes a
+  `StopRequest` and installs its `receive`.
 - **Acceptance gate.** The names that `download()` completed are the job's document evidence and
   are cross-checked against a rewound listing of `STATE/downloads` before the hand-over (#101).
   Hand over only if `JobState` is `Completed`, exactly one document arrived,

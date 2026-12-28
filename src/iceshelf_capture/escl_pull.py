@@ -130,11 +130,15 @@ class Evidence:
         finally:
             self.ended.set()
 
+    def wait_for_poller(self, waiting: Waiting):
+        """Wait in ``sleep``: a stop raised inside a ``threading`` wait breaks its lock."""
+        with waiting():
+            while not self.ended.is_set():
+                time.sleep(0.01)
+
     def finish(self, waiting: Waiting = nullcontext):
         self.stop.set()
-        # Not join(): on Python 3.12 an interrupted join marks a running thread as ended.
-        with waiting():
-            self.ended.wait()
+        self.wait_for_poller(waiting)
         self.thread.join()
         if self.errors:
             raise self.errors[0]
@@ -314,8 +318,8 @@ def pull_job(
         evidence.stop.set()
         # The DELETE is the last request of a job, unless a stop leaves no time for the poller.
         if evidence.thread.is_alive():
-            with suppress(StopRequested), stop.interruptible():
-                evidence.ended.wait()
+            with suppress(StopRequested):
+                evidence.wait_for_poller(stop.interruptible)
         try:
             client.delete(job)
             deleted = True

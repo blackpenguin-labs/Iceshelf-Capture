@@ -12,7 +12,8 @@ import pytest
 
 from iceshelf_capture import escl_protocol
 from iceshelf_capture import escl_pull as pull_module
-from iceshelf_capture.escl_protocol import Client
+from iceshelf_capture.escl_protocol import Client, start_helper_thread
+from iceshelf_capture.escl_stop import StopRequest, StopRequested
 from tests.escl_sim import EsclSimulator, e1_one_sheet
 from tests.escl_stop_pull import assert_stopped, pull
 from tests.thread_signals import STOP_SIGNALS
@@ -50,6 +51,53 @@ def signal_at_cleanup(function, signum, ready):
         yield raised
     finally:
         sys.monitoring.free_tool_id(tool)
+
+
+@contextmanager
+def signal_at_line(position, signum):
+    """Raise the stop signal at the given line of all Python code the main thread runs."""
+    seen = []
+
+    def on_line(_code, number):
+        if threading.current_thread() is threading.main_thread():
+            seen.append(number)
+            if len(seen) == position:
+                signal.raise_signal(signum)
+
+    tool, event = sys.monitoring.DEBUGGER_ID, sys.monitoring.events.LINE
+    sys.monitoring.use_tool_id(tool, "stop-signal")
+    try:
+        sys.monitoring.register_callback(tool, event, on_line)
+        sys.monitoring.set_events(tool, event)
+        yield seen
+    finally:
+        sys.monitoring.set_events(tool, 0)
+        sys.monitoring.free_tool_id(tool)
+
+
+def test_at_any_line_of_the_wait_for_the_poller(signum):
+    """The wait ends with the stop request, never with an error of a broken lock."""
+    stopped = 0
+    for position in range(1, 500):
+        stop, evidence = StopRequest(), pull_module.Evidence(None, "/eSCL/ScanJobs/1", 0.005)
+        ended = threading.Timer(0.03, evidence.ended.set)
+        before = signal.signal(signum, stop.receive)
+        try:
+            start_helper_thread(ended)
+            with signal_at_line(position, signum) as seen:
+                try:
+                    evidence.wait_for_poller(stop.interruptible)
+                except StopRequested:
+                    stopped += 1
+        finally:
+            signal.signal(signum, before)
+            ended.join()
+        if stop.message is None:
+            assert len(seen) < position
+            break
+    else:
+        pytest.fail("the wait has more lines than expected")
+    assert stopped > 5
 
 
 def test_on_entry_to_the_cleanup_of_a_request(roots, tls_material, signum, monkeypatch):

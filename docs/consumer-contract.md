@@ -478,6 +478,23 @@ A plan with such a page that an earlier version made and that was not applied ye
 with `PLAN_STALE`; create a new plan. All other stored plans stay valid. See the
 [text-layer decisions](architecture.md).
 
+### Skew with a second measurement after 0.2.0a5
+
+Every `skew` observation of a measured page carries `skew_comparison` with the angle of the layout
+analysis, the angle of a row profile, and how clear the profile is (rule `skew-comparison/1`). The
+field is additive: stored observations without it stay valid, and no profile digest changes. What a
+consumer sees differently:
+
+- A turned page that was reported as `0.0` or without text lines now gets its angle, or no angle
+  and a review text. `propose` adds a notice for a page without an angle and never blocks on it.
+- The range in which pages with three or more full text lines are measured is −10° to 10°, within
+  0.3°, on synthetic pages. `max_skew_degrees` (default 5) still limits what is proposed.
+- Cached recognition results of earlier versions are recognized again.
+- 0.2.0a5 and older reject observations with the field, and a consumer with strict models of its
+  own accepts it before upgrading.
+
+See [confirming the skew](architecture.md#confirming-the-skew-with-a-second-measurement-88).
+
 ### Deskew fitting in 0.2.0a3
 
 `create_batch_plan(paths, layout, min_fit_scale=0.95)` allows a uniform reduction of up

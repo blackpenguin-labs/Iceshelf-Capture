@@ -16,7 +16,7 @@ model-evaluation and pilot tooling of the predecessor project is not part of thi
 | `testpack.py` | Printable test pack and its `testpack-labels/1` truth |
 | `scansim.py` | Deterministic scan simulation |
 | `eval_ocr.py` | OCR measurement on the test pack; CI runs it as a regression gate |
-| `eval_orientation.py`, `eval_textlayer.py`, `eval_quarter_textlayer.py`, `eval_zones.py` | Orientation, text-layer, and zone measurements; the tests reuse their sheets and checks |
+| `eval_orientation.py`, `eval_skew.py`, `eval_textlayer.py`, `eval_quarter_textlayer.py`, `eval_zones.py` | Orientation, skew, text-layer, and zone measurements; the tests reuse their sheets and checks |
 | `profiles/` | Recognition profiles of the test pack (`testpack-form.json`, `testpack-orientation.json`) and an example `blank-policy/1` (`blank-policy.json`) |
 
 Generated case PDFs are write-once artifacts (`*.pdf` is git-ignored). Regenerate them
@@ -148,6 +148,10 @@ a verbatim guarantee. Real-scan quality remains owner-controlled future evaluati
   comparison; one is enough to fail, and so is an entry in `not_compared`, a
   page that lost its comparison to the worker limits. `wrong_osd_results` lists certain but wrong OSD results on
   the same pages; the comparison profile never applies them. It takes about two minutes.
+- `python -m corpus.eval_skew` turns six page kinds, clean and noisy, by known angles from −10° to
+  10° and counts right, imprecise, wrong, hidden (a turned page reported as level), and not measured
+  skews. A wrong or hidden one fails, and so does a page with three or more full lines that is not
+  measured (about 3 minutes).
 - `python -m corpus.eval_textlayer` runs a searchable-PDF sheet end to end through the CLI and
   checks it with independent extraction and 150-DPI pixels; `eval_quarter_textlayer` covers
   content quarter-turns without `/Rotate`.

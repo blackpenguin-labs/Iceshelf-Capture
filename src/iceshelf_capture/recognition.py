@@ -85,7 +85,7 @@ def _check(result: ObservationSet, digest: str, pages: tuple[int, ...], ref, pro
         raise IsolationError("WORKER_PROTOCOL")
 
 
-def _check_shape(result: ObservationSet, profile: RecognitionProfile) -> None:
+def _check_shape(result: ObservationSet, profile: RecognitionProfile, *, stored=False) -> None:
     allowed = set()
     if profile.ocr:
         allowed.update(("text_source", "ocr_text"))
@@ -111,7 +111,7 @@ def _check_shape(result: ObservationSet, profile: RecognitionProfile) -> None:
             and any(o.kind == "ocr_text" for o in items)
         ):
             raise IsolationError("WORKER_PROTOCOL")
-        check_geometry(items, profile)
+        check_geometry(items, profile, stored=stored)
         template = profile.zones
         active = template is not None and (template.pages is None or page in template.pages)
         registrations = [o for o in items if o.kind == "registration"]
@@ -219,7 +219,7 @@ def check_stored_comparison(result: ObservationSet, page: int, profile) -> None:
             raise IsolationError("WORKER_PROTOCOL")  # observations of a page it does not name
         if incomplete:
             source = sources[0]
-            check_geometry(items, profile)
+            check_geometry(items, profile, stored=True)
             if not any(
                 items
                 == _incomplete_page(
@@ -229,7 +229,7 @@ def check_stored_comparison(result: ObservationSet, page: int, profile) -> None:
             ):
                 raise IsolationError("WORKER_PROTOCOL")
             return
-        _check_shape(single, profile)
+        _check_shape(single, profile, stored=True)
         # A comparison needs an OCR profile, and that leaves exactly one text source.
         _check_ocr(single, sources[0].engine, profile)
     except IsolationError:

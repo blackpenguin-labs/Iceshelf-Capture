@@ -108,8 +108,13 @@ def _measured(item):
     """Whether a record states something that only a rendered page shows."""
     if item.kind == "text_source":
         return item.text_source.page_class is not None
-    found = (item.orientation_degrees, item.orientation_confidence, item.skew_degrees)
-    return item.kind == "ocr_text" or found != (None, None, None)
+    found = (
+        item.orientation_degrees,
+        item.orientation_confidence,
+        item.skew_degrees,
+        item.skew_comparison,
+    )
+    return item.kind == "ocr_text" or any(value is not None for value in found)
 
 
 def _check_raster(rendered, stopped):
@@ -148,6 +153,9 @@ def check_page(items, rules):
             turn = orientation_comparison.correction(orientations[0], rules)
         except ValueError:
             raise IsolationError("WORKER_PROTOCOL") from None
+        # An unknown orientation says why, and a known one has nothing to say.
+        if (turn is None) != bool(orientations[0].review):
+            raise IsolationError("WORKER_PROTOCOL")
     if (
         (turn is None and any(o.skew_degrees is not None for o in skews))
         or any(o.text_source.orientation_applied != (turn or 0) for o in sources)
@@ -176,7 +184,7 @@ def check_geometry(items, profile, *, stored=False):
                 raise IsolationError("WORKER_PROTOCOL")
     if orientations:
         item = orientations[0]
-        if known == bool(item.review) or not item.engine.parameters.get("osd"):
+        if not item.engine.parameters.get("osd"):
             raise IsolationError("WORKER_PROTOCOL")
         _check_comparison(item, items, profile, turn or 0, incomplete)
     for item in skews:

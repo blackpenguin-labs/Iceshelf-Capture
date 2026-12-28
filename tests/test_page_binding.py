@@ -10,6 +10,7 @@ from iceshelf_capture.models_observation import ObservationSet, SkewComparison, 
 from iceshelf_capture.native_raster import page_geometry
 from iceshelf_capture.recognition import check_stored_comparison, plan_jobs
 from iceshelf_capture.recognition_geometry import check_geometry
+from iceshelf_capture.skew_comparison import NO_LINES
 from tests.test_orientation_comparison import (
     COMPARED,
     RASTER,
@@ -231,6 +232,8 @@ def changed(kind, **fields):
 TURNS = {
     "other-turn": changed("orientation", orientation_degrees=0),
     "unknown-turn": changed("orientation", orientation_confidence=3.0, review=REVIEW),
+    "known-turn-with-a-reason": changed("orientation", review=(comparison.STOPPED,)),
+    "unknown-turn-without-a-reason": page_items(None, applied=0),
     "two-orientations": [*changed("skew"), changed("skew")[0]],
     "two-text-sources": [*changed("skew"), changed("skew")[1]],
 }
@@ -287,6 +290,14 @@ def test_the_records_survive_a_round_trip_through_json():
     page = with_skew(page_items(None, osd=CERTAIN))
     again = ObservationSet.model_validate_json(stored(page).model_dump_json())
     check_stored_comparison(again, 1, with_skew_rule(PLAIN))
+
+
+def test_a_measurement_without_an_angle_needs_its_raster():
+    nothing = SkewComparison(layout_degrees=None, profile_degrees=0, distinctness=0, rival=1)
+    page = item("skew", skew_comparison=nothing, review=(NO_LINES,))
+    policy = with_skew_rule(profile(orientation=False)).model_copy(update={"dpi": RASTER.dpi})
+    check_stored_comparison(stored([page]), 1, policy)
+    refused([page.model_copy(update={"raster": None})], policy)
 
 
 INCOMPLETE = TextSource(

@@ -83,7 +83,7 @@ def test_download_names_cross_checked_before_promotion(
     state.mkdir(mode=0o700)
     download = pull_module.download
 
-    def inconsistent_download(client, job, staging, sizes):
+    def inconsistent_download(client, job, staging, sizes, waiting):
         names = download(client, job, staging, sizes)
         if mismatch == "untracked":
             return []

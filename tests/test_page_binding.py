@@ -6,7 +6,7 @@ from iceshelf_capture import orientation_comparison as comparison
 from iceshelf_capture.errors import CaptureError, IsolationError
 from iceshelf_capture.geometry import MAX_SINGLE, expected_size, raster_side, renderable, single
 from iceshelf_capture.models import SourcePage
-from iceshelf_capture.models_observation import ObservationSet, SkewComparison
+from iceshelf_capture.models_observation import ObservationSet, SkewComparison, TextSource
 from iceshelf_capture.native_raster import page_geometry
 from iceshelf_capture.recognition import check_stored_comparison, plan_jobs
 from iceshelf_capture.recognition_geometry import check_geometry
@@ -191,6 +191,15 @@ NO_RENDER = {
     "nan": {"media_box": (float("nan"), 0.0, 100.0, 200.0)},
     "empty": {"crop_box": (0.0, 0.0, 0.0, 200.0)},
     "other-size": {"width_px": RASTER.width_px + 2},
+    "region-elsewhere": {"media_box": (1e30, 0.0, 1.1e30, 200.0)},
+    "region-larger": {"media_box": (0.0, 0.0, 50.0, 200.0)},
+    "too-large": {
+        "media_box": (0.0, 0.0, 1000.0, 100.0),
+        "crop_box": (0.0, 0.0, 1000.0, 100.0),
+        "dpi": 1200.0,
+        "width_px": 16667,
+        "height_px": 1667,
+    },
 }
 
 
@@ -278,3 +287,61 @@ def test_the_records_survive_a_round_trip_through_json():
     page = with_skew(page_items(None, osd=CERTAIN))
     again = ObservationSet.model_validate_json(stored(page).model_dump_json())
     check_stored_comparison(again, 1, with_skew_rule(PLAIN))
+
+
+INCOMPLETE = TextSource(
+    page_class=None,
+    character_count=None,
+    image_coverage=None,
+    decision="ocr",
+    status="incomplete",
+)
+
+
+def stopped_page(source=None, **orientation):
+    """A page as the parent records it after a worker limit, with one record changed."""
+    code = ("WORKER_TIMEOUT",)
+    blank = {"raster": None}
+    return [
+        item("orientation", review=code).model_copy(update={**blank, **orientation}),
+        item("skew", review=code).model_copy(update=blank),
+        item("text_source", text_source=INCOMPLETE, review=code).model_copy(
+            update={**blank, **(source or {})}
+        ),
+    ]
+
+
+def test_a_page_that_the_limits_stopped_holds_no_measurement():
+    policy = with_skew_rule(PLAIN)
+    check_geometry(stopped_page(), policy)
+    check_stored_comparison(stored(stopped_page()), 1, policy)
+    turned = {"orientation_degrees": 180, "orientation_confidence": 12.0}
+    applied = {"text_source": INCOMPLETE.model_copy(update={"orientation_applied": 180})}
+    rendered = [
+        each.model_copy(update={"raster": RASTER}) for each in stopped_page(applied, **turned)
+    ]
+    counted = TextSource(
+        page_class="scanned",
+        character_count=0,
+        image_coverage=1.0,
+        decision="ocr",
+        status="incomplete",
+    )
+    for page in (
+        rendered,
+        stopped_page(applied, **turned),
+        stopped_page(applied),
+        stopped_page(orientation_confidence=12.0),
+        stopped_page(raster=RASTER),
+        stopped_page({"text_source": counted}),
+        [each.model_copy(update={"raster": RASTER}) for each in stopped_page()],
+        [*stopped_page(), line(0)],
+    ):
+        refused(page, policy)
+
+
+def test_lines_without_a_text_source_show_the_proven_turn():
+    page = page_items(None, osd=CERTAIN)
+    assert page.pop(1).kind == "text_source"
+    check_stored_comparison(stored(page), 1, PLAIN)
+    refused([page[0], line(0)], PLAIN)

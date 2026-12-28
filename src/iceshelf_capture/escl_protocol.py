@@ -53,6 +53,16 @@ JOB_MAY_REMAIN = "The scan job may remain on the device."
 STOP_SIGNALS = frozenset({signal.SIGINT, signal.SIGTERM})
 
 
+@contextmanager
+def stop_signals_blocked():
+    """Hold the stop signals back in this thread; one that arrives is delivered afterwards."""
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
 def start_helper_thread(thread: threading.Thread) -> None:
     """Start ``thread`` with the stop signals blocked in it, so only the main thread takes them.
 
@@ -62,11 +72,8 @@ def start_helper_thread(thread: threading.Thread) -> None:
     NextDocument returned, for up to ``--document-timeout`` (#210). A new thread inherits the
     signal mask of the thread that starts it, which gets its own mask back afterwards.
     """
-    previous = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
-    try:
+    with stop_signals_blocked():
         thread.start()
-    finally:
-        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
 
 @dataclass(frozen=True)
@@ -212,6 +219,17 @@ class _Body:
             return self._response.read(amt)
         except (OSError, http.client.HTTPException) as exc:
             raise ProtocolError(f"HTTPS request failed: {type(exc).__name__}.") from None
+
+
+def clean_up(timer, response, connection) -> None:
+    """End one request; every step can be repeated."""
+    if timer is not None:
+        timer.cancel()
+        if timer.is_alive():  # a stop signal can arrive before its start
+            timer.join()
+    if response is not None:
+        response.close()
+    connection.close()
 
 
 class Client:
@@ -364,13 +382,12 @@ class Client:
                     raise
                 raise ProtocolError(f"HTTPS request failed: {type(exc).__name__}.") from None
             finally:
-                if timer is not None:
-                    timer.cancel()
-                    if timer.is_alive():  # a stop signal can arrive before its start
-                        timer.join()
-                if response is not None:
-                    response.close()
-                connection.close()
+                try:
+                    clean_up(timer, response, connection)
+                except BaseException:
+                    # A stop signal raises once at most, so the second run is complete.
+                    clean_up(timer, response, connection)
+                    raise
 
     def status(self) -> ScannerStatus:
         with self.request("GET", "/eSCL/ScannerStatus") as response:

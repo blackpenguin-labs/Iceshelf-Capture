@@ -229,7 +229,7 @@ class Handover:
         # Refuse a known conflict before taking the source out of staging.
         if exists(self.spool, final) or exists(self.spool, hidden):
             raise CaptureError("A promotion destination already exists.")
-        check()  # the caller's last chance to refuse: the receipt starts the handover
+        check()  # the caller's last chance to refuse: from here the handover is finished
         self.receipt(record)
         fault_point("promote-after-receipt")
         os.mkdir(hidden, 0o700, dir_fd=self.spool)

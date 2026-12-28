@@ -5,6 +5,7 @@ notices it at defined points, so no signal can fall between the create answer an
 """
 
 import errno
+import http.client
 import json
 import os
 import signal
@@ -13,7 +14,7 @@ import threading
 import pytest
 from typer.testing import CliRunner
 
-from iceshelf_capture import escl_protocol, worker_runner
+from iceshelf_capture import cli_escl, escl_protocol, worker_runner
 from iceshelf_capture import escl_pull as pull_module
 from iceshelf_capture.cli import app
 from iceshelf_capture.errors import IsolationError
@@ -305,6 +306,104 @@ def test_right_before_the_hand_over(roots, tls_material, at, signum, step):
         code, report, _ = pull(sim, roots)
     assert_stopped(roots, signum, code, report)
     assert quarantined(report) == ["transport_error"]
+
+
+def test_a_conflict_before_the_hand_over_does_not_hide_the_signal(
+    roots, tls_material, at, signum, monkeypatch
+):
+    monkeypatch.setattr(pull_module, "new_id", lambda: "pr-20270101T000000Z-0123456789abcdef")
+    (roots[0] / "scan-pr-20270101T000000Z-0123456789abcdef").mkdir()
+    at(pull_module.Handover, "quarantine_file")
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+        code, report, _ = pull(sim, roots)
+    (roots[0] / "scan-pr-20270101T000000Z-0123456789abcdef").rmdir()
+    assert_stopped(roots, signum, code, report)
+    assert quarantined(report) == ["handover_failed"]
+
+
+@pytest.mark.parametrize("end", ["no_document", "inspect_failed", "delete_failed"])
+def test_while_the_report_is_built(roots, tls_material, at, signum, monkeypatch, end):
+    """The outcome is computed; the signal still arrived before the run was over."""
+    replay = e1_one_sheet()
+    if end == "no_document":
+        replay = e3_panel_cancel()
+        replay.initial_adf_state = "ScannerAdfLoaded"
+    elif end == "inspect_failed":
+
+        def ended(*args, **kwargs):
+            raise IsolationError("WORKER_CRASH", "synthetic")
+
+        monkeypatch.setattr(worker_runner, "inventory_snapshot_result", ended)
+    else:
+
+        def refused(client, job):
+            raise ProtocolError("DELETE returned HTTP 500.")
+
+        monkeypatch.setattr(Client, "delete", refused)
+    at(pull_module, "EsclReport")
+    with EsclSimulator(replay, tls_material) as sim:
+        code, report, _ = pull(sim, roots)
+    assert_stopped(roots, signum, code, report)
+    assert (JOB_MAY_REMAIN in report["error"]) == (end == "delete_failed")
+
+
+def test_after_the_result_is_fixed(roots, tls_material, at, signum):
+    """The report is complete on stdout; the signal then ends the process as usual."""
+    at(cli_escl, "stopped", after=True)
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+        code, report, _ = pull(sim, roots)
+    assert (code, report["outcome"]) == ({15: 143, 2: 130}[signum], "promoted")
+
+
+def test_a_failed_delete_is_reported_without_a_signal(roots, tls_material, signum, monkeypatch):
+    def refused(client, job):
+        raise ProtocolError("DELETE returned HTTP 500.")
+
+    monkeypatch.setattr(Client, "delete", refused)
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+        code, report, _ = pull(sim, roots)
+    assert (code, report["error"]) == (4, f"DELETE returned HTTP 500. {JOB_MAY_REMAIN}")
+
+
+@pytest.mark.parametrize("step", ["cancel", "close"])
+def test_during_the_cleanup_of_a_request(roots, tls_material, signum, monkeypatch, step):
+    """The deadline timer is cancelled and the connection closed, whatever the signal skips."""
+    threads, connections, closed = [], [], []
+    start, connect = escl_protocol.start_helper_thread, http.client.HTTPSConnection.connect
+    cancel, close = threading.Timer.cancel, http.client.HTTPSConnection.close
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+
+        def interrupt(at_step):
+            in_main = threading.current_thread() is threading.main_thread()
+            if at_step == step and in_main and any(r.method == "POST" for r in sim.requests):
+                signal.raise_signal(signum)
+
+        def started(thread):
+            threads.append(thread)
+            start(thread)
+
+        def connected(connection):
+            connections.append(connection)
+            connect(connection)
+
+        def cancelled(timer):
+            interrupt("cancel")
+            cancel(timer)
+
+        def closing(connection):
+            interrupt("close")
+            close(connection)
+            closed.append(connection)
+
+        monkeypatch.setattr(escl_protocol, "start_helper_thread", started)
+        monkeypatch.setattr(threading.Timer, "cancel", cancelled)
+        monkeypatch.setattr(http.client.HTTPSConnection, "connect", connected)
+        monkeypatch.setattr(http.client.HTTPSConnection, "close", closing)
+        code, report, _ = pull(sim, roots)
+    assert_stopped(roots, signum, code, report)
+    timers = [thread for thread in threads if isinstance(thread, threading.Timer)]
+    assert timers and all(timer.finished.is_set() for timer in timers)
+    assert connections and all(connection in closed for connection in connections)
 
 
 def test_a_started_hand_over_is_finished_and_reported(roots, tls_material, at, signum):

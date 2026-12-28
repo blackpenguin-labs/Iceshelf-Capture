@@ -248,8 +248,8 @@ def accept(staging, handover, names, evidence, mode, stop):
         state="promoting",
     )
     try:
-        # The last point: a started hand-over is finished and reported as what it became.
-        return handover.promote(record, stop.check), None, None
+        # The last check starts the hand-over: it is finished and reported as what it became.
+        return handover.promote(record, stop.commit), None, None
     except StopRequested:
         raise
     except CaptureError:
@@ -349,11 +349,8 @@ def pull_job(
     except (CaptureError, OSError) as exc:
         error = f"Document handover or quarantine failed: {describe(exc)}{kept}"
         raise ProtocolError(error) from exc
-    if stop.message is not None and receipt is None and reason != "handover_failed":
-        # No hand-over started, so the stop decides the outcome, also when it arrived last.
-        error = f"{stop.explain(error)}{kept}"
-        if reason != "inspect_unavailable":
-            reason = "transport_error"
+    if kept:
+        error = f"{error}{kept}"
     final = evidence.jobs[-1] if evidence.jobs else None
     if reason in {"transport_error", "inspect_unavailable"}:
         outcome = "failed"
@@ -376,6 +373,24 @@ def pull_job(
         error=error,
         receipt=receipt,
         quarantine_receipts=tuple(quarantined),
+    )
+
+
+def stopped(report: EsclReport, stop: StopRequest) -> EsclReport:
+    """``report``, or the failure that a stop makes of it when no hand-over had started.
+
+    The host that installs the signal handler calls this once more after it has removed the
+    handler, so that a signal which arrives while the report is built is named as well.
+    """
+    if stop.message is None or stop.committed or report.reason == "lock_held":
+        return report
+    unavailable = report.reason == "inspect_unavailable"
+    return report.model_copy(
+        update={
+            "outcome": "failed",
+            "reason": report.reason if unavailable else "transport_error",
+            "error": stop.explain(report.error),
+        }
     )
 
 
@@ -425,7 +440,7 @@ def escl_pull(
         except ProtocolError as exc:
             error = stop.explain(str(exc))
             report = EsclReport(outcome="failed", reason="transport_error", error=error)
-        return report.model_copy(update={"recovered": tuple(recovered)})
+        return stopped(report.model_copy(update={"recovered": tuple(recovered)}), stop)
 
 
 def escl_pull_report(*args, stop: StopRequest | None = None, **kwargs) -> EsclReport:

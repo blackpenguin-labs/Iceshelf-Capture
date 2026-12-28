@@ -16,11 +16,13 @@ class StopRequest:
 
     ``receive`` only records the signal, so it can arrive between any two steps without
     skipping the job's DELETE. Blocking calls run inside ``interruptible`` and end at once;
-    everything else calls ``check`` where the job can still be accounted for.
+    everything else calls ``check`` where the job can still be accounted for. ``commit`` is the
+    last check: a signal after it no longer changes the result.
     """
 
     def __init__(self) -> None:
         self.message: str | None = None
+        self.committed = False
         self._interrupt = False
 
     def receive(self, number: int, _frame: object) -> None:
@@ -34,6 +36,11 @@ class StopRequest:
     def check(self) -> None:
         if self.message is not None:
             raise StopRequested(self.message)
+
+    def commit(self) -> None:
+        """Start what a stop must not leave half done, unless a stop arrived before."""
+        self.check()
+        self.committed = True
 
     @contextmanager
     def interruptible(self) -> Iterator[None]:

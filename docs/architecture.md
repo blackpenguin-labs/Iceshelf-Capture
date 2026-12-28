@@ -1334,7 +1334,8 @@ stays network-free.
   terminal `JobState`; send `DELETE` (404 tolerated) for every job whose create request returned a
   URL that passed validation, also on errors, `SIGTERM`, and `SIGINT`. When that request fails
   after the device may have accepted the job (timeout, stop signal, missing or unsafe `Location`),
-  no `DELETE` is sent and the error ends with `The scan job may remain on the device.`
+  no `DELETE` is sent and the error ends with `The scan job may remain on the device.` The same
+  notice ends the error when the `DELETE` itself fails.
 - **Stop signals.** The handler only records `SIGTERM` or `SIGINT`; it raises solely inside the
   blocking requests (the first status request, the create request, and the download), at most
   once, so a later signal does not interrupt the cleanup. The isolated inspect checks the record
@@ -1344,13 +1345,16 @@ stays network-free.
   reason `transport_error` and the signal's name, also when it arrives during the quarantine; the
   request log then holds a `DELETE`, or the error ends with the notice above. Completed documents
   go to the quarantine. If the isolation itself is unavailable the reason stays
-  `inspect_unavailable`, and the error still names the signal. The hand-over starts with its first
-  durable receipt, right after the last check: from there it is finished and reported as what it
-  became. The helper threads (the status poller and every request's deadline timer) start with
+  `inspect_unavailable`, and the error still names the signal. The hand-over starts with the last
+  check, right before its first durable receipt: from there it is finished and reported as what it
+  became. A conflict that is found before that check is no started hand-over. The CLI applies the
+  same rule once more after it has removed its handler, so a signal that arrives while the report
+  is built is named as well. A signal after that waits until the report is written and then ends
+  the process as for any other command. The helper threads (the status poller and every request's deadline timer) start with
   both signals blocked, so the kernel delivers them only to the main thread and a blocking
   `NextDocument` read ends at once. The `DELETE` that follows is bounded by `--timeout`, not by
   `--document-timeout` (#210). The CLI installs the handler; a library host passes a
-  `StopRequest` and installs its `receive`.
+  `StopRequest`, installs its `receive`, and calls `escl_pull.stopped` after removing it.
 - **Acceptance gate.** The names that `download()` completed are the job's document evidence and
   are cross-checked against a rewound listing of `STATE/downloads` before the hand-over (#101).
   Hand over only if `JobState` is `Completed`, exactly one document arrived,

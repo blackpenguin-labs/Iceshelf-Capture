@@ -431,6 +431,10 @@ iceshelf-capture textlayer apply layer.json --run run --observations observation
 - `"geometry": {"ocr_comparison": {}}` in the profile decides pages with an uncertain
   orientation, such as receipts, by reading them in the possible directions
   ([rule and limits](architecture.md#comparing-ocr-readings-when-osd-is-uncertain-85)).
+- The skew of a page is measured twice. When the measurements cannot confirm an angle, `propose`
+  leaves the page as it is. It adds a notice for a page that it keeps and whose text source is
+  `scanned` or `hybrid` without a review of its own (this needs an `ocr` section in the profile)
+  ([rule and range](architecture.md#confirming-the-skew-with-a-second-measurement-88)).
 - AI document boundaries (#68): `iceshelf-capture propose ... --boundary-policy policy.json --boundaries
   boundaries.json` (one `boundary-set/1` per input, in input order) adds model-produced
   boundary evidence under an owner policy (`boundary-policy/1`: threshold, exact approved

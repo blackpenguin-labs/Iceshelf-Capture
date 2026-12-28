@@ -457,9 +457,9 @@ retained raster occurrences (`deskew_proposals.py`); separator exclusions keep t
 layout suffix carries (round half-even on the binary double) and validated against a
 documented 0.3° minimum worth correcting and the layout/2 cap of 10° (until #12a's profile
 `geometry` section supplies `max_skew_degrees`), with usable observations agreeing within
-0.2°. Uncertain (reviewed or angle-less) or conflicting skew evidence on a raster page
+0.2°. A measured angle with a review, or conflicting skew evidence, on a raster page
 produces no suffix plus a located, **blocking** review item (`uncertain_skew`), never a
-silent change; `layout/2` is emitted exactly when a retained occurrence carries a deskew.
+silent change; evidence without any angle only adds a notice (#88); `layout/2` is emitted exactly when a retained occurrence carries a deskew.
 
 ## Run journal and resume (S1b.3)
 
@@ -745,10 +745,11 @@ per-page observation sets. The `ArtifactKey` uses source SHA-256, page, operatio
 engine provenance (including every language-data hash and the enabled OSD hash), the renderer
 build (PDFium version, feature flags, and origin; since 0.1.0a21, #195), the version of the
 code reader (zxing-cpp) when the profile reads codes, and implementation
-revision `ocr-geometry/5` (`/3` invalidated pre-review skew and zone OCR results; `/4`
+revision `ocr-geometry/6` (`/3` invalidated pre-review skew and zone OCR results; `/4`
 invalidated zone text read before every registered polygon was masked, #105, and text-source
 classes measured against the raw instead of the visible CropBox area, #19; `/5` invalidates
-entries that did not name their code reader, #74). One bounded
+entries that did not name their code reader, #74; `/6` invalidates skew angles that no second
+measurement had confirmed, #88). One bounded
 `ocr_info` worker reports both engines without doing OCR, so the parent imports no native
 library for the key. A result is reused only under the renderer build that produced it;
 another PDFium version, flag set, or origin is a miss, not an error. The same holds for the code
@@ -910,6 +911,60 @@ page kinds in all four directions and fails on a single wrong turn.
 
 Profiles without the section keep their digest, and observations without a comparison keep
 their JSON; `orientation_comparison` is absent there.
+
+### Confirming the skew with a second measurement (#88)
+
+Tesseract's layout analysis measures dense text precisely, but it fails without saying so. On a page
+that is turned too far, holds few lines, or carries scan noise it answers exactly 0.0, or it finds
+no lines. How far it reaches depends on the direction of the turn. A second measurement therefore
+runs on every page whose skew is measured, a projection profile (`native_skew.py`): the page is
+reduced to 1.4 megapixels of ink on empty paper and turned from −12° to 12° in steps of 0.5°, then
+0.1° around the best angle. Level text puts its ink into separate pixel rows, so the squared
+differences between neighbouring rows are largest at the angle that levels the page. Two numbers
+say how much this is worth:
+
+- `distinctness`: the best row contrast as a multiple of the median over all angles. Text lines
+  reach 6 to 80, a single word or a receipt 2 to 8, an empty page 0 to 2.
+- `rival`: the strongest other peak, at least 2° away, as a share of the best one. A tilted stamp on
+  a page with few lines, or the black border of a turned sheet, reaches 0.25 to 0.6.
+
+The rule `skew-comparison/1` (`skew_comparison.py`) decides. A profile is *clear* when `rival` is
+below 0.25 and the angle lies inside the searched range:
+
+1. A layout angle beyond `max_skew_degrees` keeps its review and blocks the proposal as
+   `uncertain_skew`, as before. A layout angle beyond the searched range that a higher maximum
+   allows stands as well, because the profile cannot judge it.
+2. Both angles agree within 0.3°: the layout angle counts, as before. An exact 0.0 of the layout
+   analysis counts only with a clear profile of at least distinctness 3.
+3. A clear profile of at least distinctness 5 counts alone. If the layout analysis measured an
+   angle other than 0.0 within 1°, distinctness 3 is enough. An angle beyond the maximum that only
+   the profile found is not recorded; its review is `Skew exceeds maximum degrees in the row profile
+   only`.
+4. Otherwise no angle is recorded, with the review `Skew not measured reliably`, or `No text lines
+   for skew measurement` when the layout analysis found none.
+
+An observation without an angle never blocks: `propose` leaves the page as it is, and adds a notice
+when it keeps the page and its text source is `scanned` or `hybrid` without a review of its own (such
+as `OCR output bound exceeded`). Every other page, and every page of a profile without `ocr`, gets
+neither a correction nor a notice, as before.
+
+The skew observation keeps both measurements in `skew_comparison`. The parent derives the angle and
+the review from them again and rejects a worker answer or a cache entry that contradicts them or
+lacks them. One answer has no measurement to check: when the layout analysis returns an angle outside
+±45° or no number, the page is reviewed as `Skew outside supported range [-45, 45]`. The parent
+takes this as stated, as before, because it can only withhold an angle and never set one. `propose`
+and the text-layer plan reject a stored set that contradicts its measurements or does not name their
+page, on every page, also one that the proposal excludes. A page that the worker limits stopped has no angle and
+no measurement. Stored sets from before this field stay valid.
+
+`corpus.eval_skew` measures six page kinds, clean and with blur, noise, low contrast and JPEG
+artifacts, turned by 0, 1, 2, 3, 4, 5, 7 and 10 degrees in both directions, at 200 dpi (Tesseract
+5.3.4). **Pages with three or more full text lines are measured within 0.3° from −10° to 10°.**
+Receipts, single words and sparse lines of digits are mostly measured when the scan is clean and are
+often marked as not measured when it is noisy. No turned page was reported as level. The measurement
+takes about 0.35 seconds per page. Limits: real scans were not measured. A page whose only content
+is one tilted straight pattern, for example a stamp or a long diagonal line, gets the angle of this
+pattern when it lies within `max_skew_degrees`.
 
 Compatibility: these are additive extensions of **unreleased** recognition-profile/1,
 observation/1 and proposal/1. The new defaulted geometry/text-source fields change canonical

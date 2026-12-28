@@ -25,7 +25,11 @@ from iceshelf_capture.orientation_comparison import STOPPED
 from iceshelf_capture.pdf_io import _snapshot
 from iceshelf_capture.publication import sha256
 from iceshelf_capture.recognition_cache import artifact_key, code_reader, load_page, reusable
-from iceshelf_capture.recognition_geometry import check_geometry, incomplete_geometry
+from iceshelf_capture.recognition_geometry import (
+    check_geometry,
+    check_stored_skew,
+    incomplete_geometry,
+)
 from iceshelf_capture.worker_protocol import RecognitionEngines, WorkerRequest, WorkerSuccess
 from iceshelf_capture.worker_runner import inventory_snapshot_result, run_worker, staged_job
 
@@ -85,7 +89,7 @@ def _check(result: ObservationSet, digest: str, pages: tuple[int, ...], ref, pro
         raise IsolationError("WORKER_PROTOCOL")
 
 
-def _check_shape(result: ObservationSet, profile: RecognitionProfile) -> None:
+def _check_shape(result: ObservationSet, profile: RecognitionProfile, *, stored=False) -> None:
     allowed = set()
     if profile.ocr:
         allowed.update(("text_source", "ocr_text"))
@@ -111,7 +115,7 @@ def _check_shape(result: ObservationSet, profile: RecognitionProfile) -> None:
             and any(o.kind == "ocr_text" for o in items)
         ):
             raise IsolationError("WORKER_PROTOCOL")
-        check_geometry(items, profile)
+        check_geometry(items, profile, stored=stored)
         template = profile.zones
         active = template is not None and (template.pages is None or page in template.pages)
         registrations = [o for o in items if o.kind == "registration"]
@@ -201,14 +205,23 @@ def _incomplete_page(profile, digest, page, ref, engine, code) -> tuple[Observat
 def check_stored_comparison(result: ObservationSet, page: int, profile) -> None:
     """Hold a page of a stored set to the checks of a cached one when OCR may decide its turn.
 
+    A skew with its measurements must follow from them under every profile.
     A comparison that was due and is missing is a contradiction too, and so is a missing
     orientation. An incomplete page passes only as the parent records it, without a measurement.
     """
     items = tuple(o for o in result.observations if o.source_page_id.endswith(f":page:{page}"))
     enabled = profile.geometry is not None and profile.geometry.ocr_comparison is not None
-    if not enabled and all(o.orientation_comparison is None for o in items):
-        return
     covered = page in result.pages
+    if not enabled and all(o.orientation_comparison is None for o in items):
+        try:
+            if not covered and any(o.skew_comparison for o in items):
+                raise IsolationError("WORKER_PROTOCOL")  # measurements of a page it does not name
+            check_stored_skew(items, profile)
+        except (IsolationError, ValueError):
+            raise CaptureError(
+                "Skew evidence contradicts its measurements, its page, or the profile."
+            ) from None
+        return
     if not items and not covered:
         return  # The set does not cover this page; its reader reports that.
     sources = [o for o in items if o.kind == "text_source"]
@@ -219,7 +232,7 @@ def check_stored_comparison(result: ObservationSet, page: int, profile) -> None:
             raise IsolationError("WORKER_PROTOCOL")  # observations of a page it does not name
         if incomplete:
             source = sources[0]
-            check_geometry(items, profile)
+            check_geometry(items, profile, stored=True)
             if not any(
                 items
                 == _incomplete_page(
@@ -229,7 +242,7 @@ def check_stored_comparison(result: ObservationSet, page: int, profile) -> None:
             ):
                 raise IsolationError("WORKER_PROTOCOL")
             return
-        _check_shape(single, profile)
+        _check_shape(single, profile, stored=True)
         # A comparison needs an OCR profile, and that leaves exactly one text source.
         _check_ocr(single, sources[0].engine, profile)
     except IsolationError:

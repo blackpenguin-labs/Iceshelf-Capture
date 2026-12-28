@@ -29,7 +29,7 @@ def artifact_key(digest, page, profile, engine, renderer):
                     "profile": profile_digest(profile),
                     "engine": engine.model_dump(mode="json"),
                     "renderer": renderer.model_dump(mode="json"),
-                    "implementation": "ocr-geometry/5",
+                    "implementation": "ocr-geometry/6",
                 }
                 | ({"code_reader": reader} if reader else {})
             )

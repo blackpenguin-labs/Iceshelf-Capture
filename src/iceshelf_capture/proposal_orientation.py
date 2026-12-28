@@ -3,7 +3,6 @@
 from iceshelf_capture.errors import CaptureError
 from iceshelf_capture.models_proposal import ProposalAction, ProposalNotice, ProposalReview
 from iceshelf_capture.orientation_comparison import correction
-from iceshelf_capture.recognition import check_stored_comparison
 
 
 def propose_orientation(obs, page, human, pid, profile, actions, review, notices):
@@ -21,8 +20,6 @@ def propose_orientation(obs, page, human, pid, profile, actions, review, notices
         if items:
             raise CaptureError("Orientation evidence requires an enabled geometry profile.")
         return human
-    if obs is not None:
-        check_stored_comparison(obs, page.page_number, profile)
     if len(items) != 1:
         review.append(ProposalReview(reason="uncertain_orientation", source_page_id=pid))
         return human

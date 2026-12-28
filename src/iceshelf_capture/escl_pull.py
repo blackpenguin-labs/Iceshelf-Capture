@@ -5,7 +5,7 @@ import math
 import os
 import threading
 import time
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from pathlib import Path
 
 from iceshelf_capture import limits, pdf_io, worker_runner
@@ -14,13 +14,16 @@ from iceshelf_capture.escl_protocol import (
     A4_REGION,
     ADF_FAULTS,
     ADF_SAFE,
+    JOB_MAY_REMAIN,
     TERMINAL,
     Client,
     ProtocolError,
     ScanRegion,
+    Waiting,
     scan_settings,
     start_helper_thread,
 )
+from iceshelf_capture.escl_stop import StopRequest, StopRequested
 from iceshelf_capture.intake_snapshot import identity_of
 from iceshelf_capture.intake_store import exclusive_lock, fsync_directory
 from iceshelf_capture.models_escl import EXIT_CODES, LOCK_EXIT_CODE, EsclReport, ObservedJob
@@ -104,10 +107,11 @@ class Evidence:
         self.jobs: list[ObservedJob] = []
         self.errors: list[Exception] = []
         self.stop = threading.Event()
+        self.ended = threading.Event()
         self.thread = threading.Thread(target=self.poll, name="escl-status", daemon=True)
 
-    def observe(self):
-        status = self.client.status()
+    def observe(self, waiting: Waiting = nullcontext):
+        status = self.client.status(waiting)
         self.adf.append(status.adf_state)
         matches = [job for job in status.jobs if self.client.job_path(job.uri) == self.job]
         if len(matches) > 1:
@@ -123,20 +127,30 @@ class Evidence:
                 self.stop.wait(self.interval)
         except Exception as exc:
             self.errors.append(exc)
+        finally:
+            self.ended.set()
 
-    def finish(self):
+    def wait_for_poller(self, waiting: Waiting):
+        """Wait in ``sleep``: a stop raised inside a ``threading`` wait breaks its lock."""
+        with waiting():
+            while not self.ended.is_set():
+                time.sleep(0.01)
+
+    def finish(self, waiting: Waiting = nullcontext):
         self.stop.set()
+        self.wait_for_poller(waiting)
         self.thread.join()
         if self.errors:
             raise self.errors[0]
         deadline = time.monotonic() + self.client.timeout
         while True:
-            self.observe()
+            self.observe(waiting)
             if self.jobs and self.jobs[-1].state in TERMINAL:
                 return
             if time.monotonic() >= deadline:
                 raise ProtocolError("Final JobInfo did not become terminal.")
-            time.sleep(min(self.interval, max(0, deadline - time.monotonic())))
+            with waiting():
+                time.sleep(min(self.interval, max(0, deadline - time.monotonic())))
 
 
 # One job's retention bound: a rejected job keeps at most these bytes and documents.
@@ -146,10 +160,13 @@ MAX_JOB_BYTES = 128 * 1024 * 1024
 MAX_JOB_DOCUMENTS = 2
 
 
-def download(client: Client, job: str, staging: int, sizes: list[int]) -> list[str]:
+def download(
+    client: Client, job: str, staging: int, sizes: list[int], waiting: Waiting = nullcontext
+) -> list[str]:
     names = []
+    path = job + "/NextDocument"
     while True:
-        with client.request("GET", job + "/NextDocument", document=True) as response:
+        with client.request("GET", path, document=True, waiting=waiting) as response:
             if response.status == 404:
                 return names
             if response.status != 200:
@@ -199,7 +216,7 @@ class DocumentCount(CaptureError):
     pass
 
 
-def accept(staging, handover, names, evidence, mode):
+def accept(staging, handover, names, evidence, mode, stop):
     reason = error = None
     result = data = None
     if evidence.jobs[-1].state != "Completed":
@@ -213,7 +230,10 @@ def accept(staging, handover, names, evidence, mode):
         with os.fdopen(fd, "rb") as stream:
             data = stream.read(pdf_io.MAX_INPUT_BYTES + 1)
         try:
-            result = worker_runner.inventory_snapshot_result(data, mode=mode)
+            # The runner checks between its steps, so a stop never cuts its cleanup short.
+            result = worker_runner.inventory_snapshot_result(data, mode=mode, check=stop.check)
+        except StopRequested:
+            raise
         except IsolationError as exc:
             # Only a host that cannot isolate at all is infrastructure (outcome failed).
             # eSCL keeps every other code as a per-file quarantine and reports the code.
@@ -228,6 +248,7 @@ def accept(staging, handover, names, evidence, mode):
             and result.inventory.source.page_count != evidence.jobs[-1].images_completed
         ):
             reason = "image_count_mismatch"
+    stop.check()
     if reason:
         return None, reason, error
     name = names[0]
@@ -242,7 +263,10 @@ def accept(staging, handover, names, evidence, mode):
         state="promoting",
     )
     try:
-        return handover.promote(record), None, None
+        # The last check starts the hand-over: it is finished and reported as what it became.
+        return handover.promote(record, stop.commit), None, None
+    except StopRequested:
+        raise
     except CaptureError:
         quarantined = handover.quarantine_file(
             name, record.identity, "handover_failed", record=record
@@ -260,23 +284,28 @@ def pull_job(
     color: str,
     poll_interval: float,
     mode,
+    stop: StopRequest,
     region: ScanRegion = A4_REGION,
 ) -> EsclReport:
     settings = scan_settings(duplex, resolution, color, region=region)
-    initial = client.status()
+    initial = client.status(stop.interruptible)
+    stop.check()
     if initial.state != "Idle" or initial.adf_state != "ScannerAdfLoaded":
         return EsclReport(outcome="refused", reason="precheck", adf_states=(initial.adf_state,))
-    job = client.create(settings)
+    job = client.create(settings, stop.interruptible)
+    # From here to the DELETE a stop request is raised inside the ``try`` only (#84), and there
+    # only while a call waits: a cleanup is never cut short.
     evidence = Evidence(client, job, poll_interval)
     evidence.adf.append(initial.adf_state)
     sizes: list[int] = []
     error = None
     reason = None
     downloaded = None
+    deleted = False
     try:
         start_helper_thread(evidence.thread)
-        downloaded = download(client, job, staging, sizes)
-        evidence.finish()
+        downloaded = download(client, job, staging, sizes, stop.interruptible)
+        evidence.finish(stop.interruptible)
     except (CaptureError, OSError) as exc:
         error = describe(exc)
         if isinstance(exc, TooLarge):
@@ -287,14 +316,25 @@ def pull_job(
             reason = "transport_error"
     finally:
         evidence.stop.set()
-        if evidence.thread.ident is not None:
-            evidence.thread.join()
+        # The DELETE is the last request of a job, unless a stop leaves no time for the poller.
+        if evidence.thread.is_alive():
+            with suppress(StopRequested):
+                evidence.wait_for_poller(stop.interruptible)
         try:
             client.delete(job)
+            deleted = True
         except (CaptureError, OSError) as exc:
             error = describe(exc)
             reason = reason or "transport_error"
-    listed = sorted(name for name in list_directory(staging) if not name.startswith("."))
+        if evidence.thread.is_alive():
+            evidence.thread.join()
+    kept = "" if deleted else f" {JOB_MAY_REMAIN}"
+    try:
+        listed = sorted(name for name in list_directory(staging) if not name.startswith("."))
+    except OSError as exc:
+        if deleted:
+            raise
+        raise ProtocolError(f"{describe(exc)}{kept}") from exc
     names = listed
     if downloaded is not None:
         if sorted(downloaded) != listed or len(downloaded) != len(sizes):
@@ -306,8 +346,12 @@ def pull_job(
     receipt = detail = None
     quarantined = []
     try:
-        if not reason and names:
-            receipt, reason, detail = accept(staging, handover, names, evidence, mode)
+        try:
+            stop.check()
+            if not reason and names:
+                receipt, reason, detail = accept(staging, handover, names, evidence, mode, stop)
+        except StopRequested:
+            reason = "transport_error"
         error = detail if detail else error
         if reason == "handover_failed":
             quarantined.append(receipt)
@@ -321,7 +365,10 @@ def pull_job(
         # `interrupted`. Nothing is handed over.
         reason, error = "inspect_unavailable", exc.code
     except (CaptureError, OSError) as exc:
-        raise ProtocolError(f"Document handover or quarantine failed: {describe(exc)}") from exc
+        error = f"Document handover or quarantine failed: {describe(exc)}{kept}"
+        raise ProtocolError(error) from exc
+    if kept:
+        error = f"{error}{kept}"
     final = evidence.jobs[-1] if evidence.jobs else None
     if reason in {"transport_error", "inspect_unavailable"}:
         outcome = "failed"
@@ -347,6 +394,24 @@ def pull_job(
     )
 
 
+def stopped(report: EsclReport, stop: StopRequest) -> EsclReport:
+    """``report``, or the failure that a stop makes of it when no hand-over had started.
+
+    The host that installs the signal handler calls this once more after it has removed the
+    handler, so that a signal which arrives while the report is built is named as well.
+    """
+    if stop.message is None or stop.committed or report.reason == "lock_held":
+        return report
+    unavailable = report.reason == "inspect_unavailable"
+    return report.model_copy(
+        update={
+            "outcome": "failed",
+            "reason": report.reason if unavailable else "transport_error",
+            "error": stop.explain(report.error),
+        }
+    )
+
+
 def escl_pull(
     device_url: str,
     spool: Path,
@@ -362,7 +427,9 @@ def escl_pull(
     max_attempts: int = 4,
     mode: limits.IsolationMode | None = None,
     region: ScanRegion = A4_REGION,
+    stop: StopRequest | None = None,
 ) -> EsclReport:
+    stop = StopRequest() if stop is None else stop
     if not math.isfinite(poll_interval) or poll_interval <= 0:
         raise CaptureError("Poll interval must be finite and positive.")
     # Validate the whole request body before any lock, directory, or device contact (#131).
@@ -374,37 +441,49 @@ def escl_pull(
         document_timeout=document_timeout,
         max_attempts=max_attempts,
     )
-    with layout(spool, state) as (staging, handover, recovered):
-        try:
-            report = pull_job(
-                client,
-                staging,
-                handover,
-                duplex=duplex,
-                resolution=resolution,
-                color=color,
-                poll_interval=poll_interval,
-                mode=limits.DEFAULT_MODE if mode is None else mode,
-                region=region,
-            )
-        except ProtocolError as exc:
-            report = EsclReport(outcome="failed", reason="transport_error", error=str(exc))
-        return report.model_copy(update={"recovered": tuple(recovered)})
-
-
-def escl_pull_report(*args, **kwargs) -> EsclReport:
-    """Run escl_pull; configuration, lock, and OS errors become a ``failed`` report."""
+    report = None
     try:
-        return escl_pull(*args, **kwargs)
+        with layout(spool, state) as (staging, handover, recovered):
+            try:
+                report = pull_job(
+                    client,
+                    staging,
+                    handover,
+                    duplex=duplex,
+                    resolution=resolution,
+                    color=color,
+                    poll_interval=poll_interval,
+                    mode=limits.DEFAULT_MODE if mode is None else mode,
+                    region=region,
+                    stop=stop,
+                )
+            except ProtocolError as exc:
+                error = stop.explain(str(exc))
+                report = EsclReport(outcome="failed", reason="transport_error", error=error)
+            report = report.model_copy(update={"recovered": tuple(recovered)})
+    except (CaptureError, OSError) as exc:
+        # Closing the state failed after the job: its report is lost, a job left behind is not.
+        if report is None or JOB_MAY_REMAIN not in (report.error or ""):
+            raise
+        raise ProtocolError(f"{describe(exc)} {JOB_MAY_REMAIN}") from exc
+    return stopped(report, stop)
+
+
+def escl_pull_report(*args, stop: StopRequest | None = None, **kwargs) -> EsclReport:
+    """Run escl_pull; configuration, lock, and OS errors become a ``failed`` report."""
+    stop = StopRequest() if stop is None else stop
+    try:
+        return escl_pull(*args, stop=stop, **kwargs)
     except (CaptureError, OSError, ValueError) as exc:
+        locked = str(exc) == LOCK_MESSAGE
         return EsclReport(
             outcome="failed",
-            error=describe(exc),
+            error=describe(exc) if locked else stop.explain(describe(exc)),
             reason=(
                 "lock_held"
-                if str(exc) == LOCK_MESSAGE
+                if locked
                 else "transport_error"
-                if isinstance(exc, ProtocolError)
+                if isinstance(exc, ProtocolError) or stop.message is not None
                 else "configuration_error"
             ),
         )

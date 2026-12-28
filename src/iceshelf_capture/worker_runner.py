@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -81,10 +81,14 @@ def inventory_snapshot_result(
     mode: IsolationMode,
     limits: WorkerLimits = DEFAULT_LIMITS,
     operation: str = "inventory",
+    check: Callable[[], None] = lambda: None,
 ) -> InventoryResult:
     with staged_job(data) as (source, _):
         response = run_worker(
-            WorkerRequest(operation=operation, input_path=str(source)), mode=mode, limits=limits
+            WorkerRequest(operation=operation, input_path=str(source)),
+            mode=mode,
+            limits=limits,
+            check=check,
         )
     assert isinstance(response, WorkerSuccess) and isinstance(response.result, Inventory)
     inventory = response.result
@@ -128,7 +132,9 @@ def run_worker(
     limits: WorkerLimits,
     allow_test_operations: bool = False,
     deadline: float | None = None,
+    check: Callable[[], None] = lambda: None,
 ) -> WorkerResponse:
+    # ``check`` is called while the child runs; what it raises ends the child's process group.
     # A caller's absolute ``time.monotonic()`` deadline caps the child's own wall budget: no
     # child starts after it, and the child's process group is stopped at it.
     own = time.monotonic() + limits.wall_seconds_per_child
@@ -194,9 +200,10 @@ def run_worker(
         raise IsolationError("WORKER_CRASH") from None
     with process as child:
         try:
-            raw = _exchange(child, payload, limits, deadline)
+            raw = _exchange(child, payload, limits, deadline, check)
             # Observe exit without reaping, keeping the PID reserved until group cleanup.
             while os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+                check()
                 if time.monotonic() >= deadline:
                     raise IsolationError("WORKER_TIMEOUT")
                 time.sleep(min(0.01, max(0, deadline - time.monotonic())))
@@ -210,7 +217,11 @@ def run_worker(
 
 
 def _exchange(
-    child: subprocess.Popen, payload: bytes, limits: WorkerLimits, deadline: float
+    child: subprocess.Popen,
+    payload: bytes,
+    limits: WorkerLimits,
+    deadline: float,
+    check: Callable[[], None],
 ) -> bytes:
     output = bytearray()
     stderr_count = 0
@@ -224,6 +235,7 @@ def _exchange(
             os.set_blocking(stream.fileno(), False)
             selector.register(stream, event)
         while selector.get_map():
+            check()
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise IsolationError("WORKER_TIMEOUT")

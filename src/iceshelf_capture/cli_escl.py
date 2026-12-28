@@ -8,9 +8,10 @@ from typing import Annotated
 import typer
 
 from iceshelf_capture.errors import CaptureError
-from iceshelf_capture.escl_protocol import ProtocolError, parse_region
-from iceshelf_capture.escl_pull import escl_pull_report, report_exit_code
+from iceshelf_capture.escl_protocol import parse_region, stop_signals_blocked
+from iceshelf_capture.escl_pull import escl_pull_report, report_exit_code, stopped
 from iceshelf_capture.escl_queue import QUEUE_LOCK_MESSAGE, result_line, run_queue
+from iceshelf_capture.escl_stop import StopRequest
 from iceshelf_capture.models_escl import EsclReport
 
 
@@ -57,6 +58,7 @@ def register(app: typer.Typer) -> None:
         4 transport/configuration failure, 5 state lock held.
         """
         mode = _isolation(isolation)
+        stop = StopRequest()
 
         def action():
             # An invalid region is a configuration error before any device contact.
@@ -78,23 +80,29 @@ def register(app: typer.Typer) -> None:
                 max_attempts=max_attempts,
                 mode=mode,
                 region=scan_region,
+                stop=stop,
             )
 
-        def interrupt(number, _frame):
-            # A second signal must not interrupt bounded DELETE or file cleanup.
-            for signum in (signal.SIGINT, signal.SIGTERM):
-                signal.signal(signum, signal.SIG_IGN)
-            raise ProtocolError(f"Job interrupted by {signal.Signals(number).name}.")
-
         previous = {
-            number: signal.signal(number, interrupt) for number in (signal.SIGINT, signal.SIGTERM)
+            number: signal.signal(number, stop.receive)
+            for number in (signal.SIGINT, signal.SIGTERM)
         }
-        try:
-            report = _run(action)
-        finally:
+
+        def restore():
             for number, handler in previous.items():
                 signal.signal(number, handler)
-        _json(report.model_dump(mode="json"))
+
+        try:
+            report = _run(action)
+        except BaseException:
+            restore()
+            raise
+        # Every recorded signal is in the report. A later one waits for the output and then
+        # ends the process as usual, so it never costs the report of a job.
+        with stop_signals_blocked():
+            restore()
+            report = stopped(report, stop)
+            _json(report.model_dump(mode="json"))
         raise typer.Exit(report_exit_code(report))
 
     @app.command("escl-queue")

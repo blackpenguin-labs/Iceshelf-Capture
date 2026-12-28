@@ -7,7 +7,7 @@ same text upside down. It also reads lines that run crosswise, by turning them i
 confidence alone cannot separate 0 from 90 degrees; the shape of the line boxes does.
 """
 
-from iceshelf_capture.geometry import original_pixel, point_to_pixel, renderable
+from iceshelf_capture.geometry import original_pixel, point_to_pixel, quad_to_points
 from iceshelf_capture.models_observation import (
     Observation,
     OrientationComparison,
@@ -133,21 +133,24 @@ def _pixel_box(line: Observation, raster, applied: int):
     width, height = raster.width_px, raster.height_px
     if applied in (90, 270):
         width, height = height, width
-    corners = []
-    for point in line.location:
-        # The reverse turn of the upright raster leads from the displayed page back to it.
-        turned = original_pixel(point_to_pixel(raster, *point), width, height, -applied % 360)
-        corner = tuple(round(value) for value in turned)
-        if any(abs(a - b) > 1e-3 for a, b in zip(turned, corner, strict=True)):
-            raise ValueError("A compared line does not lie on whole pixels.")
-        corners.append(corner)
-    (x0, y0), (x1, y1) = corners[0], corners[2]
-    if not (0 <= x0 <= x1 <= width and 0 <= y0 <= y1 <= height) or corners != [
-        (x0, y0),
-        (x1, y0),
-        (x1, y1),
-        (x0, y1),
-    ]:
+    # The reverse turn of the upright raster leads from the displayed page back to it.
+    (x0, y0), (x1, y1) = (
+        tuple(
+            round(value)
+            for value in original_pixel(
+                point_to_pixel(raster, *line.location[corner]), width, height, -applied % 360
+            )
+        )
+        for corner in (0, 2)
+    )
+    # The worker projects whole pixels with the same functions, so an honest line has exactly
+    # these corners, also where a distant MediaBox edge makes page points coarser.
+    corners = ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
+    placed = quad_to_points(
+        raster,
+        tuple(original_pixel(p, raster.width_px, raster.height_px, applied) for p in corners),
+    )
+    if not (0 <= x0 <= x1 <= width and 0 <= y0 <= y1 <= height) or placed != line.location:
         raise ValueError("A compared line was not read in the applied direction.")
     return x0, y0, x1, y1
 
@@ -157,7 +160,7 @@ def matches_page(item: Observation, applied: int, lines, *, truncated: bool) -> 
     used = next(
         (each for each in item.orientation_comparison.readings if each.degrees == applied), None
     )
-    if used is None or not renderable(item.raster):
+    if used is None:
         return False
     try:
         boxes = [

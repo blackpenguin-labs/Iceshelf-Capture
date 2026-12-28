@@ -70,7 +70,7 @@ def passes(monkeypatch):
     return calls
 
 
-def in_process(path, policy):
+def in_process(path, policy, *, compare=True):
     from iceshelf_capture.native_recognition import recognize
 
     return recognize(
@@ -79,7 +79,7 @@ def in_process(path, policy):
             input_path=str(path),
             profile=policy,
             pages=(1,),
-            compare_orientation=policy.geometry.ocr_comparison is not None,
+            compare_orientation=compare and policy.geometry.ocr_comparison is not None,
         )
     )
 
@@ -125,6 +125,28 @@ def test_the_winning_reading_is_the_page_text(tmp_path, passes, rotation, readin
     assert [(o.value, o.location, o.confidence) for o in result.observations if o.value] == [
         (o.value, o.location, o.confidence) for o in direct.observations if o.value
     ]
+
+
+@pytest.mark.parametrize("edge, compared", [(2**40, True), (2**41, False), (2**60, False)])
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_page_with_a_distant_mediabox_edge_is_recognized(tmp_path, edge, compared, stopped):
+    path = scan(tmp_path, "receipt", 180)
+    with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+        page = pdf.pages[0]
+        left, bottom, right, top = page.mediabox
+        page.cropbox = [left, bottom, right, top]
+        page.mediabox = [-edge, bottom, right, top]
+        pdf.save(path)
+    if stopped:
+        result = in_process(path, profile(), compare=False)
+        _check_shape(result, profile())
+        assert (STOPPED in find(result, "orientation").review) == compared
+        return
+    result = recognition.recognize_pdf(path, profile())
+    orientation = find(result, "orientation")
+    assert (orientation.orientation_comparison is not None) == compared
+    assert bool(orientation.review) != compared
+    assert find(result, "text_source").text_source.orientation_applied == 180 * compared
 
 
 @pytest.mark.parametrize("kind", ["blank", "word", "two-way"])

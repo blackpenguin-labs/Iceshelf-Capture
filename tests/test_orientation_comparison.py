@@ -413,6 +413,22 @@ def test_the_evaluation_fails_when_a_page_lost_its_comparison():
         {"media_box": (0, 0, 100, INF)},
         # The size follows from the region, its rotation, and the resolution of the profile.
         {"width_px": 140},
+        # A raster over the limits is never rendered: one side, then the area.
+        {
+            "media_box": (0, 0, 12000, 20),
+            "crop_box": (0, 0, 12000, 20),
+            "width_px": 16667,
+            "height_px": 28,
+        },
+        {
+            "media_box": (0, 0, 5400, 5400),
+            "crop_box": (0, 0, 5400, 5400),
+            "width_px": 7500,
+            "height_px": 7500,
+        },
+        # Finite coordinates whose size is not finite.
+        {"media_box": (0, 0, 1e308, 200), "crop_box": (0, 0, 1e308, 200)},
+        {"media_box": (-1e308, 0, 1e308, 200), "crop_box": (-1e308, 0, 1e308, 200)},
         {"rotation_clockwise": 90},
         {"dpi": 200, "width_px": 278, "height_px": 556},
     ],

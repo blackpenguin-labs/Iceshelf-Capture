@@ -15,6 +15,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from iceshelf_capture.limits import MAX_PAGE_PIXELS, MAX_SIDE_PX
 from iceshelf_capture.models import Record
 
 Box = tuple[float, float, float, float]  # PDF user space: x0, y0, x1, y1 (y upward)
@@ -74,15 +75,25 @@ def expected_size(crop_box: Box, rotation: int, dpi: float) -> tuple[int, int]:
 
 
 def renderable(geometry: RasterGeometry) -> bool:
-    """Whether the renderer can produce this raster: a visible region inside a finite MediaBox."""
+    """Whether the renderer can produce this raster (``native_raster.page_geometry``).
+
+    It has a visible region inside a finite MediaBox, the size that follows from the region,
+    and no more pixels than the raster limits allow.
+    """
     media, crop = geometry.media_box, geometry.crop_box
-    return (
-        all(math.isfinite(value) for value in (*media, *crop))
-        and media[0] <= crop[0] < crop[2] <= media[2]
-        and media[1] <= crop[1] < crop[3] <= media[3]
-        and expected_size(crop, geometry.rotation_clockwise, geometry.dpi)
-        == (geometry.width_px, geometry.height_px)
-    )
+    width, height = geometry.width_px, geometry.height_px
+    if (
+        not all(math.isfinite(value) for value in (*media, *crop))
+        or not (media[0] <= crop[0] < crop[2] <= media[2])
+        or not (media[1] <= crop[1] < crop[3] <= media[3])
+        or max(width, height) > MAX_SIDE_PX
+        or width * height > MAX_PAGE_PIXELS
+    ):
+        return False
+    try:
+        return expected_size(crop, geometry.rotation_clockwise, geometry.dpi) == (width, height)
+    except OverflowError:  # finite coordinates whose difference is not
+        return False
 
 
 def _unrotated(geometry: RasterGeometry) -> tuple[float, float, float, float]:

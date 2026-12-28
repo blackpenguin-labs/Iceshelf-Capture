@@ -123,4 +123,4 @@ def test_observations_of_a_page_that_the_set_does_not_name_are_refused(
     tmp_path, separator_profile, items
 ):
     with pytest.raises(CaptureError, match="[Oo]rientation evidence"):
-        proposal(tmp_path, separator_profile, items, pages=2, named=(2,))
+        proposal(tmp_path, separator_profile, items, named=())

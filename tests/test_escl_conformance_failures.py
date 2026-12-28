@@ -311,7 +311,7 @@ def test_mid_job_certificate_swap_fails_pin_check_before_http_bytes(
         report = pull(sim, roots)
         assert report.outcome == "failed"
         assert report.reason == "transport_error"
-        assert report.error == "Device certificate pin mismatch."
+        assert report.error == f"Device certificate pin mismatch. {JOB_MAY_REMAIN}"
         assert report.receipt is None
         # Only precheck GET and job POST happened under the original cert; no HTTP bytes were
         # sent on the swapped certificate.

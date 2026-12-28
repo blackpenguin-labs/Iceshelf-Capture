@@ -11,7 +11,8 @@ import ssl
 import threading
 import time
 import xml.etree.ElementTree as ET
-from contextlib import contextmanager
+from collections.abc import Callable
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from urllib.parse import urljoin, urlsplit
@@ -52,6 +53,16 @@ JOB_MAY_REMAIN = "The scan job may remain on the device."
 STOP_SIGNALS = frozenset({signal.SIGINT, signal.SIGTERM})
 
 
+@contextmanager
+def stop_signals_blocked():
+    """Hold the stop signals back in this thread; one that arrives is delivered afterwards."""
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
 def start_helper_thread(thread: threading.Thread) -> None:
     """Start ``thread`` with the stop signals blocked in it, so only the main thread takes them.
 
@@ -61,11 +72,11 @@ def start_helper_thread(thread: threading.Thread) -> None:
     NextDocument returned, for up to ``--document-timeout`` (#210). A new thread inherits the
     signal mask of the thread that starts it, which gets its own mask back afterwards.
     """
-    previous = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
-    try:
-        thread.start()
-    finally:
-        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+    with stop_signals_blocked():
+        try:
+            thread.start()
+        except RuntimeError:  # the thread limit of the process or the host is reached
+            raise ProtocolError("A helper thread could not be started.") from None
 
 
 @dataclass(frozen=True)
@@ -197,18 +208,23 @@ def scan_settings(
     return "".join(parts).encode("utf-8")
 
 
+# Entered around each call that waits for the device; it may raise there and nowhere else.
+Waiting = Callable[[], AbstractContextManager[None]]
+
+
 class _Body:
     """The response as seen by the caller: body read failures are transport errors."""
 
-    def __init__(self, response: http.client.HTTPResponse):
-        self._response = response
+    def __init__(self, response: http.client.HTTPResponse, waiting: Waiting = nullcontext):
+        self._response, self._waiting = response, waiting
 
     def __getattr__(self, name):
         return getattr(self._response, name)
 
     def read(self, amt: int | None = None) -> bytes:
         try:
-            return self._response.read(amt)
+            with self._waiting():
+                return self._response.read(amt)
         except (OSError, http.client.HTTPException) as exc:
             raise ProtocolError(f"HTTPS request failed: {type(exc).__name__}.") from None
 
@@ -290,8 +306,12 @@ class Client:
         *,
         document=False,
         sent: threading.Event | None = None,
+        waiting: Waiting = nullcontext,
     ):
-        """``sent`` is set once the device may have acted on a request that has no answer yet."""
+        """``sent`` is set once the device may have acted on a request that has no answer yet.
+
+        A stop request raises inside ``waiting`` only, so it never skips the cleanup.
+        """
         sent = threading.Event() if sent is None else sent
         timeout = self.document_timeout if document else self.timeout
         for attempt in range(self.max_attempts):
@@ -304,7 +324,8 @@ class Client:
             expired = threading.Event()
             started = time.monotonic()
             try:
-                connection.connect()
+                with waiting():
+                    connection.connect()
                 peer = connection.sock
 
                 def expire(expired=expired, peer=peer):
@@ -321,14 +342,11 @@ class Client:
                 if not hmac.compare_digest(hashlib.sha256(certificate).hexdigest(), self.pin):
                     raise ProtocolError("Device certificate pin mismatch.")
                 # connect() and pin verification precede *all* HTTP bytes.
-                sent.set()
-                connection.request(
-                    method,
-                    path,
-                    body=body,
-                    headers={"Host": self.authority, "Content-Type": "text/xml; charset=utf-8"},
-                )
-                response = connection.getresponse()
+                headers = {"Host": self.authority, "Content-Type": "text/xml; charset=utf-8"}
+                with waiting():
+                    sent.set()
+                    connection.request(method, path, body=body, headers=headers)
+                    response = connection.getresponse()
                 if response.status == 503:
                     sent.clear()
                     if attempt + 1 == self.max_attempts:
@@ -348,13 +366,14 @@ class Client:
                     timer.join()
                     response.close()
                     connection.close()
-                    time.sleep(delay)
+                    with waiting():
+                        time.sleep(delay)
                     continue
                 # Only failures before this point are transport errors. The caller's own
                 # exceptions (e.g. ENOSPC while writing a download) propagate unchanged;
                 # failures reading the body are translated by _Body.
                 entered = True
-                yield _Body(response)
+                yield _Body(response, waiting)
                 if expired.is_set():
                     raise ProtocolError("HTTPS request deadline exceeded.")
                 return
@@ -365,13 +384,14 @@ class Client:
             finally:
                 if timer is not None:
                     timer.cancel()
-                    timer.join()
+                    if timer.is_alive():  # it never ran when its start failed
+                        timer.join()
                 if response is not None:
                     response.close()
                 connection.close()
 
-    def status(self) -> ScannerStatus:
-        with self.request("GET", "/eSCL/ScannerStatus") as response:
+    def status(self, waiting: Waiting = nullcontext) -> ScannerStatus:
+        with self.request("GET", "/eSCL/ScannerStatus", waiting=waiting) as response:
             if response.status != 200:
                 raise ProtocolError(f"ScannerStatus returned HTTP {response.status}.")
             data = response.read(XML_LIMIT + 1)
@@ -379,15 +399,18 @@ class Client:
                 raise ProtocolError("ScannerStatus XML exceeds size limit.")
             return parse_status(data)
 
-    def create(self, settings: bytes) -> str:
+    def create(self, settings: bytes, waiting: Waiting = nullcontext) -> str:
         """The validated job path; without one no DELETE can be sent safely.
 
         A failure after the device may have accepted the job says so, because nothing here
-        removes that job.
+        removes that job. That covers a stop raised while the answer is awaited; a later one
+        finds a job that the caller deletes.
         """
         sent = threading.Event()
         try:
-            with self.request("POST", "/eSCL/ScanJobs", settings, sent=sent) as response:
+            with self.request(
+                "POST", "/eSCL/ScanJobs", settings, sent=sent, waiting=waiting
+            ) as response:
                 if response.status != 201:
                     sent.clear()  # the device answered that it created no job
                     raise ProtocolError(f"ScanJobs returned HTTP {response.status}.")

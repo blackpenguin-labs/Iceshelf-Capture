@@ -22,6 +22,8 @@ from corpus.eval_skew import FULL_LINES, judged, summarize
         (0, 0.29, (), "right"),
         (0, -0.1, (), "right"),
         (4, None, ("Skew not measured reliably",), "not_measured"),
+        # An angle beyond the maximum blocks the proposal, and it is still a measured angle.
+        (10, 15.0, ("Skew exceeds maximum degrees",), "wrong"),
     ],
 )
 def test_every_angle_is_judged(expected, angle, review, result):

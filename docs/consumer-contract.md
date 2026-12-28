@@ -487,11 +487,12 @@ consumer sees differently:
 
 - A turned page that was reported as `0.0` or without text lines now gets its angle, or no angle
   and a review text. `propose` never blocks on a page without an angle. It adds a notice for a page
-  that it keeps and whose text source is `scanned` or `hybrid`. Other pages, and all pages of a
-  profile without `ocr`, get neither a skew correction nor a notice, as before.
+  that it keeps and whose text source is `scanned` or `hybrid` without a review of its own. Other
+  pages, and all pages of a profile without `ocr`, get neither a skew correction nor a notice, as
+  before.
 - `propose` and the text-layer plan reject a stored set whose angle does not follow from its
-  `skew_comparison`, also on a page that the proposal excludes, and one with an angle on a page
-  whose recognition is `incomplete`.
+  `skew_comparison` or belongs to a page that the set does not name, also on a page that the
+  proposal excludes, and one with an angle on a page whose recognition is `incomplete`.
 - The range in which pages with three or more full text lines are measured is −10° to 10°, within
   0.3°, on synthetic pages. `max_skew_degrees` (default 5) still limits what is proposed.
 - Cached recognition results of earlier versions are recognized again.

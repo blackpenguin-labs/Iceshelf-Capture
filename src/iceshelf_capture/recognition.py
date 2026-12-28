@@ -211,15 +211,17 @@ def check_stored_comparison(result: ObservationSet, page: int, profile) -> None:
     """
     items = tuple(o for o in result.observations if o.source_page_id.endswith(f":page:{page}"))
     enabled = profile.geometry is not None and profile.geometry.ocr_comparison is not None
+    covered = page in result.pages
     if not enabled and all(o.orientation_comparison is None for o in items):
         try:
+            if not covered and any(o.skew_comparison for o in items):
+                raise IsolationError("WORKER_PROTOCOL")  # measurements of a page it does not name
             check_stored_skew(items, profile)
         except (IsolationError, ValueError):
             raise CaptureError(
                 "Skew evidence contradicts its measurements, its page, or the profile."
             ) from None
         return
-    covered = page in result.pages
     if not items and not covered:
         return  # The set does not cover this page; its reader reports that.
     sources = [o for o in items if o.kind == "text_source"]

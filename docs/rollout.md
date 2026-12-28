@@ -96,46 +96,48 @@ own against the new optional fields. What a host can notice:
   with the action `operator`. Missing language data, a missing glyphless font, and an engine that
   does not start were `INPUT_REJECTED` before, which blamed the document; a missing engine library
   was `WORKER_CRASH` ([consumer contract](consumer-contract.md#error-codes)).
-- **Orientation comparison** (#85): with the profile option `geometry.ocr_comparison`, a page whose
-  orientation Tesseract leaves uncertain is read in the possible directions and decided when one
-  reading is clearly better; otherwise it stays uncertain. The option is off unless the profile
-  names it, and profiles without it keep their digest. `0.2.0a4` rejects such a profile and its
-  observations, so a rollback also goes back to a profile without the option
-  ([consumer contract](consumer-contract.md#orientation-comparison-in-020a5)).
+- **Orientation comparison** (#85): with the profile option `geometry.ocr_comparison`, a page that
+  the profile reads with OCR anyway and whose orientation Tesseract leaves uncertain is read in the
+  possible directions and decided when one reading is clearly better; otherwise it stays uncertain.
+  The option is off unless the profile names it, and profiles without it keep their digest.
+  `0.2.0a4` rejects such a profile and its observations, so a rollback also goes back to a profile
+  without the option ([consumer contract](consumer-contract.md#orientation-comparison-in-020a5)).
 - **Text layers** (#72, #73): new skip reasons and the field `ocr_truncated`; a few plans that an
-  earlier version made and that were not applied yet are `PLAN_STALE`
-  ([consumer contract](consumer-contract.md#text-layers-in-020a5)). `0.2.0a4` cannot verify a
-  completed run that contains one of them, see the
-  [rollback matrix](#compatibility-matrix-after-reinstalling-an-older-wheel).
+  earlier version made and that were not applied yet are `PLAN_STALE` ([consumer
+  contract](consumer-contract.md#text-layers-in-020a5)). `0.2.0a4` cannot verify a completed run
+  that contains one of them, see the [rollback
+  matrix](#compatibility-matrix-after-reinstalling-an-older-wheel).
 - **Blank pages** (#61): a page is no longer dropped as blank when its text recognition ended
   incomplete, or when its text source, a text line, or a zone has a review reason. An uncertain
   orientation or skew alone does not keep it.
 - **Recognition store** (#64, #74): the first run after the upgrade recognizes every page again,
   because the key has a new revision that covers the code reader. A damaged entry no longer makes
-  the run fail: it stays in the store, and its page is recognized again in every run.
-- **Status** (#77): while a writer is active, `run_status` answers a verified `complete` or
-  `resumable`, and no longer `blocked`. The reason `writer_active` is only there when the state
-  could not be read reliably. A file system without open file description locks hides the writer, so
-  `blocked` remains possible there ([CLI guide](cli.md#status-and-resume)).
+  the run fail: it stays in the store, and its page is recognized again.
+- **Status** (#77): while `run_status` can see that a writer is active, it answers a verified
+  `complete` or `resumable` instead of `blocked`. The reason `writer_active` is only there when the
+  state could not be read reliably. It cannot always see the writer, for example on a file system
+  without open file description locks; then `blocked` remains possible ([CLI
+  guide](cli.md#status-and-resume)).
 - **Stop signals** (#66): after `SIGTERM` a command removes its private staging directory and exits
-  with code 143. `propose` publishes the proposal and its layout file together or not at all, so
-  check both files before a new attempt. `promote`, `ingest`, `mail-receive`, `escl-pull`, and
+  with code 143. When `propose` writes a layout file as well, it publishes both files or neither, so
+  check both before a new attempt. `promote`, `ingest`, `mail-receive`, `escl-pull`, and
   `escl-queue` handle the signal themselves.
-- **eSCL pull** (#67, #84): a stop signal before the hand-over is reported as `failed` with the name
-  of the signal. A hand-over that has already started is finished and reported as what it became.
-  The error says when a scan job may remain on the device.
+- **eSCL pull** (#67, #84): a pull that a stop signal ends before the hand-over is reported as
+  `failed` with the name of the signal. A hand-over that has already started is finished and
+  reported as what it became. The error says when a scan job may remain on the device.
 - **Scan queue** (#60): when an entry that is not a file blocks the result name, `escl-queue` keeps
-  the request and its running marker and does not scan again. Once the name is free, the requester
-  gets the result `failed` with the code `interrupted`.
+  the request. A request whose scan had already started is not scanned again: once the name is free,
+  its result is `failed` with the code `interrupted`. A request that had not started is processed
+  normally then, so do not submit it a second time.
 - **Outputs** (#62, #63, #65, #79): a repeated page has annotations of its own, and a lost outline
   target is recorded as `outline_items`. A form action on a removed link is part of `dead_links` and
   no longer fails Apply. An output that carries the catalog of its source is `OUTPUT_INVALID` with
-  the check `stray_objects`; an operation that only rotates pages does not have this check.
+  the check `stray_objects`; only the in-place rotation of a `plan/1` does not have this check.
 - **Feature reports** (#75): a `feature-report/5` that lacks a field the writer always emits is
   refused.
 - **Dependencies** (#68): `packaging>=24` is now declared. It was already installed through pikepdf.
-- **Runs that `0.2.0a4` started and did not finish:** as after every version change, `0.2.0a5`
-  does not resume them. Finish them with the old wheel, or start a new run in a new directory.
+- **Runs that `0.2.0a4` started and did not finish:** as after every version change, `0.2.0a5` does
+  not resume them. Finish them with the old wheel, or start a new run in a new directory.
 
 ### Before building the handover wheel
 
@@ -325,14 +327,14 @@ Every outcome below was verified against the current code (`journal.py`, `resume
 
 | State created under the newer wheel | What the older wheel does | Directory mutated? | Required operator action |
 | --- | --- | --- | --- |
-| **Interrupted run** (no `COMPLETE`), `plan_schema` known to older wheel | `run_status` reports `resumable` (exit 3) because status does not check installed `__version__`. `apply --resume` rejects with `RESUME_MISMATCH` (`Run.check`: `state.started != self.identity` compares `smartpaper_capture` (the package version), `pikepdf`, `qpdf`, `isolation`, `limits`, `plan_schema`, `plan_digest`, `input_sha256`, `artifacts`, plus `glyphless_font_sha256` for textlayer runs). If the older wheel's feature/plan/deskew preflight rejects the inputs first, it fails before `Run.check` with `UNSUPPORTED_FEATURE`, `DESKEW_REJECTED`, `PLAN_STALE`, or `PLAN_INVALID`. | No (all rejections precede `run.cleanup()`) | After stopping and fencing active writers and holding the host job lease, reinstall the retained newer wheel and its `pikepdf`/`qpdf` versions to finish the run to `COMPLETE`, or — after rechecking run and publication state — explicitly abandon the directory and start a fresh run in a new directory under the older wheel. |
+| **Interrupted run** (no `COMPLETE`), `plan_schema` known to older wheel | `run_status` reports `resumable` (exit 3) because status does not check installed `__version__`. Exception: a text-layer run of `0.2.0a5` that already published a plan with one of the values in the row on completed text-layer runs is `blocked` (`plan_invalid`, exit 4). `apply --resume` rejects with `RESUME_MISMATCH` (`Run.check`: `state.started != self.identity` compares `smartpaper_capture` (the package version), `pikepdf`, `qpdf`, `isolation`, `limits`, `plan_schema`, `plan_digest`, `input_sha256`, `artifacts`, plus `glyphless_font_sha256` for textlayer runs). If the older wheel's feature/plan/deskew preflight rejects the inputs first, it fails before `Run.check` with `UNSUPPORTED_FEATURE`, `DESKEW_REJECTED`, `PLAN_STALE`, or `PLAN_INVALID`. | No (all rejections precede `run.cleanup()`) | After stopping and fencing active writers and holding the host job lease, reinstall the retained newer wheel and its `pikepdf`/`qpdf` versions to finish the run to `COMPLETE`, or — after rechecking run and publication state — explicitly abandon the directory and start a fresh run in a new directory under the older wheel. |
 | **Interrupted run** (no `COMPLETE`), `plan_schema` unknown to older wheel (e.g. `plan/5` on `<0.1.0a7`, `textlayer-plan/4` on pre-deskew wheels) | `read_journal` fails `ValidationError` on `Started.plan_schema`: `run_status` reports `blocked` (`journal_invalid`, exit 4), and `apply --resume` raises `RUN_BLOCKED` inside `resume_lock`. If `plan.json` was published with an unknown schema, `run_status` reports `blocked` (`plan_invalid`, exit 4). | No | After stopping and fencing active writers and holding the host job lease, reinstall the retained newer wheel to inspect/finish the run, or — after rechecking run and publication state — abandon the directory and plan/apply anew in a new directory under a schema the older wheel accepts. |
 | **Reserved run directory without journal** (crash before first journal append) | `run_status` reports `blocked` (`journal_missing`, exit 4); `apply --resume` raises `RUN_BLOCKED`; fresh Apply raises `OUTPUT_EXISTS` (`FileExistsError`). Same on both versions. | No | Follow [a run directory without a journal](recovery.md#a-run-directory-without-a-journal) under the host lease; no automatic recovery exists. |
 | **Completed run** (`COMPLETE` present), all artifact schemas known to older wheel (e.g. rolling back within `0.1.0a22`–`0.1.0a26`) | `run_status` reports `complete` (exit 0): `_verify_complete` checks `COMPLETE`, `plan.json`, `manifest.json`, `features.json`, output hashes, provenance, and journal evidence without comparing `engine_versions["smartpaper_capture"]` to installed `__version__`. `apply --resume` raises `RUN_COMPLETE`; fresh Apply raises `OUTPUT_EXISTS`. Host publication from the receipt stays valid. | No | None for the run itself; host continues from the verified receipt. |
 | **Completed run** (`COMPLETE` present), any artifact uses a newer `schema_version` unknown to older wheel (for example `feature-report/5` from `0.1.0a22+` read by `<=0.1.0a21`, or `plan/5`/`manifest/5` read by `<0.1.0a7`) | `_verify_complete` fails `ValidationError` on `_plans`, `_manifests`, `_receipts`, or `feature_status.report_adapter`: `run_status` reports **`blocked` (`complete_invalid`, exit 4)** even though the run on disk is intact. `apply --resume` calls `completed_error`, which sees `run_status != "complete"` and raises **`RUN_BLOCKED`** instead of `RUN_COMPLETE`. `textlayer_planning.source_run` also rejects with `RUN_BLOCKED`. | No | Do not assume the run is corrupt and do not publish from a `blocked` status under the older wheel. Verify/publish completed runs from that schema era before rolling back across a schema bump, or restore the retained newer wheel to verify and publish them. |
 | **Completed text-layer run** of `0.2.0a5` whose plan or manifest has `ocr_truncated`, or the skip reason `unverifiable_text` or `reserved_font_resource` | The schema versions are known, but the strict models of `0.2.0a4` and older refuse the new field and values: `run_status` reports **`blocked` (`complete_invalid`, exit 4)** although the run on disk is intact. Text-layer runs without them stay `complete`. | No | As in the row above: verify and publish such runs with `0.2.0a5` before the rollback, or afterwards with the retained newer wheel. |
 | **Stored plan not yet applied** | `parse_plan` accepts `plan/1`–`plan/6` only if the older wheel includes that schema version; unknown schemas fail with `PLAN_INVALID`. For `plan/4`–`plan/6` or PDFs affected by later bug fixes (e.g. widened deskew drift check in `0.1.0a23`, inherited page boxes in `0.1.0a24`, single-precision raster sizing in `0.1.0a25`), the older wheel may reject previously accepted inputs with `OUTPUT_INVALID` or `DESKEW_REJECTED` without publishing `COMPLETE`. | No | Re-plan under the older wheel if a newer schema was emitted, or accept that inputs relying on the newer fix cannot run until rolled forward. |
-| **Recognition cache** (`iceshelf-capture recognize --store`) | Within `0.1.0a21`–`0.1.0a26`, `artifact-index/1` and `ocr-geometry/4` remain readable; entries produced under a different PDFium/Tesseract build are cache misses and are neither reused nor deleted. `0.2.0a5` writes `ocr-geometry/5` (#74): the first run after the upgrade misses the `/4` entries and recomputes them. The old entries stay, so an older wheel reuses them after a rollback and misses only what `0.2.0a5` added (`recognition_cache.artifact_key`, `ArtifactStore.lookup`). A damaged blob is never overwritten: `0.2.0a5` recognizes its page again in every run, `0.2.0a4` fails. Rolling back **before `0.1.0a21`** is not renderer-bound: give the older installation a **new, empty store path** ([runtime compatibility](compatibility.md#supported-window)). | Existing blobs stay intact | For rollbacks across `0.1.0a21`, configure a fresh empty store path. |
+| **Recognition cache** (`iceshelf-capture recognize --store`) | Within `0.1.0a21`–`0.1.0a26`, `artifact-index/1` and `ocr-geometry/4` remain readable; entries produced under a different PDFium/Tesseract build are cache misses and are neither reused nor deleted. `0.2.0a5` writes `ocr-geometry/5` (#74): the first run after the upgrade misses the `/4` entries and recomputes them. The old entries stay, so an older wheel reuses them after a rollback and misses only what `0.2.0a5` added (`recognition_cache.artifact_key`, `ArtifactStore.lookup`). A damaged blob is never overwritten: while the index names it, `0.2.0a5` recognizes its page again and `0.2.0a4` fails. Rolling back **before `0.1.0a21`** is not renderer-bound: give the older installation a **new, empty store path** ([runtime compatibility](compatibility.md#supported-window)). | Existing blobs stay intact | For rollbacks across `0.1.0a21`, configure a fresh empty store path. |
 | **Spool intake** (`intake/1`, `intake-record/1`, `intake-ack/1`) | Schemas are unchanged across current releases; `IntakeRecord.smartpaper_capture` is informational metadata, not version-pinned on read. | No | Normal spool recovery applies. |
 | **Promoter / eSCL handover** (`promote-receipt/2`, `escl-devices/2`) | An older binary that only knows `promote-receipt/1` cannot parse `promote-receipt/2`: a leftover `.promoting.json` written as `/2` makes `Handover.recover` raise `CaptureError("Invalid promotion receipt.")` and blocks startup until resolved ([CLI guide](cli.md#scanner-promoter)). Similarly, `0.1.0a13` and earlier fail closed on `escl-devices/2` ([architecture](architecture.md#escl-request-queue-59)). | No | Roll back promoter/eSCL only with zero pending `.promoting.json` receipts, and ensure `escl-devices.json` matches the target wheel's supported schema. |
 | **Host API / CLI surface** | Rolling back removes symbols and commands introduced in the newer wheel (for example the `readiness` and `models_readiness` modules and the `readiness` command added in `0.1.0a26`, or `inspect_features`/`source_sha256` added in `0.1.0a22`). | — | Roll back the host revision alongside the wheel and verify with `scripts/check_consumer_imports.py`. |
@@ -374,11 +376,11 @@ still have an unfinished run or unreconciled artifacts:
    [recovery](recovery.md#a-run-directory-without-a-journal): pause new scan-lane job claims and
    reacquisition, and wait for every running host and Capture writer to exit or stop and fence them
    so no process can still write to a run directory or publish results. Do not decide to abandon a
-   run while any writer is still alive: `iceshelf-capture status` is read-only, does not reserve the run, and reports
-   `resumable` (at times with the reason `writer_active`) while an active writer is still progressing, or even `blocked` on a file system
-   without open file description locks ([CLI guide](cli.md#status-and-resume)),
-   so abandoning an active run can let the old writer complete and publish while the rollback starts
-   the same job in a fresh directory.
+   run while any writer is still alive: `iceshelf-capture status` is read-only, does not reserve the
+   run, and reports `resumable` (at times with the reason `writer_active`) while an active writer is
+   still progressing, or even `blocked` when it cannot see the writer ([CLI
+   guide](cli.md#status-and-resume)), so abandoning an active run can let the old writer complete
+   and publish while the rollback starts the same job in a fresh directory.
 2. **Hold the host's exclusive job lease, recheck state, and decide per run before moving the
    pin:** Under the held job lease, check the stored plan, original, `iceshelf-capture status DIR --json` on
    the **current (newer)** wheel, and the host's stored documents and publication/acknowledgement

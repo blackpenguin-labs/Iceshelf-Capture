@@ -79,6 +79,23 @@ def expected_size(crop_box: Box, rotation: int, dpi: float) -> tuple[int, int]:
     return (height, width) if rotation in (90, 270) else (width, height)
 
 
+def was_rendered(geometry: RasterGeometry) -> bool:
+    """Whether a version of this package can have rendered this raster.
+
+    Its boxes are finite, its visible region has a size in single precision, and it states that
+    size. Versions before #216 rounded a side in another way and can be one pixel off, so this
+    asks for less than ``renderable``.
+    """
+    if not all(abs(value) <= MAX_SINGLE for value in (*geometry.media_box, *geometry.crop_box)):
+        return False
+    try:
+        size = expected_size(geometry.crop_box, geometry.rotation_clockwise, geometry.dpi)
+    except OverflowError:
+        return False
+    stated = (geometry.width_px, geometry.height_px)
+    return min(size) > 0 and all(abs(a - b) <= 1 for a, b in zip(stated, size, strict=True))
+
+
 def renderable(geometry: RasterGeometry) -> bool:
     """Whether the renderer can produce this raster (``native_raster.page_geometry``).
 
@@ -103,7 +120,7 @@ def renderable(geometry: RasterGeometry) -> bool:
 
 
 def tells_pixels_apart(geometry: RasterGeometry) -> bool:
-    """Whether ``page-points/1`` carries whole pixels of a ``renderable`` raster there and back.
+    """Whether ``page-points/1`` carries whole pixels of a rendered raster there and back.
 
     Page points count from the MediaBox. Far from it, or on a sliver of a page, one pixel can be
     less than the step between two numbers. Eight steps per pixel leave room for the rounding of

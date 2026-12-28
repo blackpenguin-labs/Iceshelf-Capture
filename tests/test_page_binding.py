@@ -55,7 +55,7 @@ PLAIN, _ = policies()
 def refused(items, policy):
     with pytest.raises(IsolationError, match="WORKER_PROTOCOL"):
         check_geometry(items, policy)
-    with pytest.raises(CaptureError, match="Orientation evidence"):
+    with pytest.raises(CaptureError, match="evidence contradicts"):
         check_stored_comparison(stored(items), 1, policy)
 
 
@@ -180,7 +180,63 @@ def test_a_size_beyond_single_precision_never_becomes_a_number():
     raster = RASTER.model_copy(update={"media_box": wide, "crop_box": wide, "dpi": 5e-324})
     page = page_items(None, osd=CERTAIN)
     refused([page[0].model_copy(update={"raster": raster}), *page[1:]], PLAIN)
-    check_geometry([each.model_copy(update={"raster": raster}) for each in page], PLAIN)
+
+
+NO_RENDER = {
+    "too-wide": {
+        "media_box": (-MAX_SINGLE, 0.0, MAX_SINGLE, 100.0),
+        "crop_box": (-MAX_SINGLE, 0.0, MAX_SINGLE, 100.0),
+        "dpi": 1e-38,
+    },
+    "nan": {"media_box": (float("nan"), 0.0, 100.0, 200.0)},
+    "empty": {"crop_box": (0.0, 0.0, 0.0, 200.0)},
+    "other-size": {"width_px": RASTER.width_px + 2},
+}
+
+
+@pytest.mark.parametrize("change", NO_RENDER.values(), ids=NO_RENDER)
+def test_a_raster_that_no_version_rendered_is_refused(change):
+    raster = RASTER.model_copy(update=change)
+    for page in (page_items(None, osd=CERTAIN), page_items(None, osd=CERTAIN, lines=[])):
+        refused([each.model_copy(update={"raster": raster}) for each in page], PLAIN)
+
+
+def test_a_size_that_an_earlier_version_rounded_otherwise_still_shows_the_turn():
+    raster = RASTER.model_copy(update={"width_px": RASTER.width_px + 1})
+    assert not renderable(raster)
+
+    def page(turn):
+        items = page_items(None, osd=CERTAIN, lines=[line(turn, raster=raster)])
+        return [each.model_copy(update={"raster": raster}) for each in items]
+
+    check_geometry(page(180), PLAIN)
+    check_stored_comparison(stored(page(180)), 1, PLAIN)
+    refused(page(0), PLAIN)
+
+
+def changed(kind, **fields):
+    page = with_skew(page_items(None, osd=CERTAIN))
+    return [each.model_copy(update=fields) if each.kind == kind else each for each in page]
+
+
+TURNS = {
+    "other-turn": changed("orientation", orientation_degrees=0),
+    "unknown-turn": changed("orientation", orientation_confidence=3.0, review=REVIEW),
+    "two-orientations": [*changed("skew"), changed("skew")[0]],
+    "two-text-sources": [*changed("skew"), changed("skew")[1]],
+}
+
+
+@pytest.mark.parametrize("page", TURNS.values(), ids=TURNS)
+def test_the_applied_turn_is_the_one_that_the_orientation_proves(page):
+    refused(page, with_skew_rule(PLAIN))
+
+
+def test_a_skew_without_measurements_needs_a_known_orientation():
+    page = page_items(None, applied=0, review=REVIEW)
+    old = item("skew", skew_degrees=2.0)  # as versions before #88 stored it
+    check_stored_comparison(stored([*page_items(None, osd=CERTAIN), old]), 1, with_skew_rule(PLAIN))
+    refused([*page, old], with_skew_rule(PLAIN))
 
 
 def test_a_page_too_wide_to_measure_gets_its_own_job():

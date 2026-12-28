@@ -11,7 +11,6 @@ from iceshelf_capture.geometry import (
     original_pixel,
     point_to_pixel,
     quad_to_points,
-    renderable,
     tells_pixels_apart,
 )
 from iceshelf_capture.models_observation import (
@@ -151,11 +150,11 @@ def reads_along(line: Observation, raster, applied: int) -> bool:
 
     The order, top left first and then clockwise as OCR saw the line, is its writing direction.
     Half a pixel of tolerance keeps the lines of earlier versions. A raster whose page points
-    do not carry single pixels, or that no renderer produces, proves nothing.
+    do not carry single pixels proves nothing.
     """
     if len(line.location or ()) != 4:
         return False
-    if not renderable(raster) or not tells_pixels_apart(raster):
+    if not tells_pixels_apart(raster):
         return True
     (left, top), upper_right, (right, bottom), lower_left = _read_corners(line, raster, applied)[0]
     box = (right, top, left, bottom)

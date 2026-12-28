@@ -201,8 +201,16 @@ def test_geometry_suffixes_and_separator_exclusions_unchanged(tmp_path):
     )
     path = proposal_pdf(tmp_path)
     obs = skewed_separator_set(path, profile, document_skew=2.5)
-    rotations = evidence(path, profile, [(None, None), (180, 15.0)])
-    obs = obs.model_copy(update={"observations": obs.observations + rotations.observations})
+    rotations = evidence(path, profile, [(180, 15.0), (180, 15.0)])
+    turned = tuple(
+        o.model_copy(
+            update={"text_source": o.text_source.model_copy(update={"orientation_applied": 180})}
+        )
+        if o.text_source
+        else o
+        for o in obs.observations
+    )
+    obs = obs.model_copy(update={"observations": turned + rotations.observations})
     baseline = propose([path], [obs], profile)
     result = propose(
         [path],

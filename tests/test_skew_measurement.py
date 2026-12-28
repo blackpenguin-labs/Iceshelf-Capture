@@ -11,8 +11,9 @@ from pydantic import ValidationError
 from corpus.orientation_pages import pages
 from corpus.scansim import Distortion, simulate
 from iceshelf_capture.errors import CaptureError, IsolationError
-from iceshelf_capture.models_observation import Observation, SkewComparison
+from iceshelf_capture.models_observation import Engine, Observation, SkewComparison
 from iceshelf_capture.models_recognition import (
+    CodeRules,
     GeometryRules,
     OCRRules,
     OrientationComparisonRules,
@@ -178,6 +179,53 @@ def test_a_stored_set_that_contradicts_its_measurements_is_no_proposal(tmp_path,
         update={"observations": tuple(changed(altered.observations, skew_comparison=None))}
     )
     assert propose([path], [old], profile).layout.outputs[0].pages == ("1:1~4.00",)
+
+
+@pytest.mark.tessdata
+def test_an_excluded_page_is_held_to_its_measurements_too(tmp_path):
+    path = scanned(tmp_path, "letter", 0)
+    profile = PROFILE.model_copy(
+        update={"codes": CodeRules(symbologies=("QRCode",), separator_values=("SPLIT",))}
+    )
+    result = recognize_pdf(path, profile)
+    sheet = Observation(
+        kind="code",
+        source_page_id=result.observations[0].source_page_id,
+        source_sha256=result.source_sha256,
+        profile=result.profile,
+        engine=Engine(name="synthetic", version="1"),
+        value="SPLIT",
+        symbology="QRCode",
+        raster=skew_of(result).raster,
+        location=((0, 0), (1, 0), (1, 1), (0, 1)),
+    )
+    result = result.model_copy(update={"observations": (*result.observations, sheet)})
+    assert propose([path], [result], profile).actions[0].operation == "exclude"
+    altered = result.model_copy(
+        update={"observations": tuple(changed(result.observations, skew_degrees=4.0))}
+    )
+    with pytest.raises(CaptureError, match="evidence contradicts"):
+        propose([path], [altered], profile)
+
+
+@pytest.mark.tessdata
+def test_an_unfinished_page_has_no_measurement(measured_page):
+    source = next(o for o in measured_page if o.kind == "text_source")
+    unfinished = source.text_source.model_copy(update={"status": "incomplete"})
+    page = [
+        o.model_copy(update={"text_source": unfinished}) if o is source else o
+        for o in measured_page
+        if o.kind != "ocr_text"
+    ]
+    nothing = SkewComparison(layout_degrees=None, profile_degrees=0, distinctness=0, rival=1)
+    unsure = changed(page, skew_comparison=nothing, skew_degrees=None, review=(NO_LINES,))
+    for items in (page, changed(page, skew_comparison=None), unsure):
+        with pytest.raises(IsolationError):
+            check_stored_skew(items, PROFILE)
+    check_stored_skew(changed(measured_page, **skew_of_items(unsure).model_dump()), PROFILE)
+    with pytest.raises(IsolationError):
+        check_geometry(page, PROFILE, stored=True)
+    check_stored_skew(changed(page, skew_comparison=None, skew_degrees=None), PROFILE)
 
 
 @pytest.mark.tessdata

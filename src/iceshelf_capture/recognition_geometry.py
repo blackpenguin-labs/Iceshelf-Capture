@@ -63,9 +63,11 @@ def _check_skew(item, rules, known, incomplete, stored):
     """The angle and the reason are exactly what the two measurements of the page decide.
 
     A stored set may come from a version without the measurements (before #88); a worker reply
-    and a cache entry may not.
+    and a cache entry may not. A page that the limits stopped has no angle in any version.
     """
     found = item.skew_comparison
+    if incomplete and (found is not None or item.skew_degrees is not None):
+        raise IsolationError("WORKER_PROTOCOL")
     if found is not None:
         if not known or (item.skew_degrees, item.review) != _decided(found, rules):
             raise IsolationError("WORKER_PROTOCOL")
@@ -81,11 +83,16 @@ def _decided(found, rules):
     return degrees, (reason,) if reason else ()
 
 
+def _incomplete(items):
+    return any(o.kind == "text_source" and o.text_source.status == "incomplete" for o in items)
+
+
 def check_stored_skew(items, profile):
     """Hold the skew of a stored page to its measurements, whatever else the profile asks for."""
     rules = profile.geometry
     skews = [o for o in items if o.kind == "skew"]
-    if all(o.skew_comparison is None for o in skews):
+    incomplete = _incomplete(items)
+    if not skews or not (incomplete or any(o.skew_comparison for o in skews)):
         return  # Without a skew, or from a version before #88.
     if rules is None or not rules.skew or len(skews) != 1:
         raise IsolationError("WORKER_PROTOCOL")
@@ -94,14 +101,12 @@ def check_stored_skew(items, profile):
         for o in items
         if o.kind == "orientation"
     )
-    _check_skew(skews[0], rules, known, False, True)
+    _check_skew(skews[0], rules, known, incomplete, True)
 
 
 def check_geometry(items, profile, *, stored=False):
     rules = profile.geometry
-    incomplete = any(
-        o.kind == "text_source" and o.text_source.status == "incomplete" for o in items
-    )
+    incomplete = _incomplete(items)
     orientations = [o for o in items if o.kind == "orientation"]
     skews = [o for o in items if o.kind == "skew"]
     for values, enabled in (

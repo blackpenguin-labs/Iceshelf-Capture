@@ -33,6 +33,7 @@ from iceshelf_capture.models_proposal import (
 from iceshelf_capture.models_recognition import RecognitionProfile, profile_digest
 from iceshelf_capture.pdf_io import _snapshot
 from iceshelf_capture.publication import canonical_json, sha256
+from iceshelf_capture.recognition import check_stored_comparison
 from iceshelf_capture.worker_runner import inventory_snapshot
 
 
@@ -163,6 +164,8 @@ def propose(
             # Exclusions keep the bare K:P reference; only retained occurrences carry
             # the deskew suffix, and only they make the layout a layout/2.
             human = f"{k}:{page.page_number}"
+            if obs is not None:  # Also for a page that the proposal then excludes.
+                check_stored_comparison(obs, page.page_number, profile)
             if blank_policy is not None and blank_pages.is_blank(
                 blank_policy, ink_records[page.page_id], page_observations
             ):

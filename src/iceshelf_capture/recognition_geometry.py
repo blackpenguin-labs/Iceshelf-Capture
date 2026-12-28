@@ -4,7 +4,7 @@ import math
 
 from iceshelf_capture import orientation_comparison
 from iceshelf_capture.errors import IsolationError
-from iceshelf_capture.geometry import renderable, tells_pixels_apart
+from iceshelf_capture.geometry import renderable, tells_pixels_apart, was_rendered
 from iceshelf_capture.models_observation import Observation
 from iceshelf_capture.ocr_limits import OVERFLOW
 from iceshelf_capture.skew_comparison import ORIENTATION_UNKNOWN, OUTSIDE, decide
@@ -111,28 +111,48 @@ def _measured(item):
     return item.kind == "ocr_text" or (item.orientation_degrees, item.skew_degrees) != (None, None)
 
 
-def check_page(items):
-    """A page is rendered once, and the corners of its OCR lines show the turn it was read in.
+def check_page(items, rules):
+    """The records of a page name one raster and one turn. Returns the turn, None if unknown.
 
-    This holds for every version that stored recognition results, with or without a comparison.
-    Only the records of a page that the worker limits stopped name no raster.
+    A page is rendered once, it is turned as its orientation proves, and the corners of its OCR
+    lines show that turn. This holds for every version that stored recognition results, with or
+    without a comparison. Only the records of a page that the worker limits stopped name no
+    raster.
     """
     rendered = [o for o in items if o.kind in ("orientation", "skew", "text_source", "ocr_text")]
     if any(o.raster != rendered[0].raster or (o.raster is None and _measured(o)) for o in rendered):
         raise IsolationError("WORKER_PROTOCOL")
-    applied = next(
-        (o.text_source.orientation_applied for o in items if o.kind == "text_source"), None
+    if rendered and rendered[0].raster is not None and not was_rendered(rendered[0].raster):
+        raise IsolationError("WORKER_PROTOCOL")
+    orientations, skews, sources = (
+        [o for o in items if o.kind == kind] for kind in ("orientation", "skew", "text_source")
     )
-    if applied is not None and any(
-        o.kind == "ocr_text" and not orientation_comparison.reads_along(o, o.raster, applied)
-        for o in items
+    if max(len(orientations), len(sources)) > 1 or (
+        orientations and (rules is None or not rules.orientation)
     ):
         raise IsolationError("WORKER_PROTOCOL")
+    turn = 0
+    if orientations:
+        try:
+            turn = orientation_comparison.correction(orientations[0], rules)
+        except ValueError:
+            raise IsolationError("WORKER_PROTOCOL") from None
+    if turn is None and any(o.skew_degrees is not None for o in skews):
+        raise IsolationError("WORKER_PROTOCOL")
+    for source in sources:
+        applied = source.text_source.orientation_applied
+        if applied != (turn or 0) or any(
+            o.kind == "ocr_text" and not orientation_comparison.reads_along(o, o.raster, applied)
+            for o in items
+        ):
+            raise IsolationError("WORKER_PROTOCOL")
+    return turn
 
 
 def check_geometry(items, profile, *, stored=False):
     rules = profile.geometry
-    check_page(items)
+    turn = check_page(items, rules)
+    known = turn is not None
     incomplete = _incomplete(items)
     orientations = [o for o in items if o.kind == "orientation"]
     skews = [o for o in items if o.kind == "skew"]
@@ -146,29 +166,18 @@ def check_geometry(items, profile, *, stored=False):
             failed = incomplete and item.review in (("WORKER_TIMEOUT",), ("RESOURCE_LIMIT",))
             if (item.raster is None and not failed) or item.engine.name != "tesseract":
                 raise IsolationError("WORKER_PROTOCOL")
-    correction, known = 0, True
     if orientations:
         item = orientations[0]
-        try:
-            turn = orientation_comparison.correction(item, rules)
-        except ValueError:
-            raise IsolationError("WORKER_PROTOCOL") from None
-        known = turn is not None
         if known == bool(item.review) or not item.engine.parameters.get("osd"):
             raise IsolationError("WORKER_PROTOCOL")
-        correction = turn if known else 0
-        _check_comparison(item, items, profile, correction, incomplete)
+        _check_comparison(item, items, profile, turn or 0, incomplete)
     for item in skews:
         angle = item.skew_degrees
-        if not known and angle is not None:
-            raise IsolationError("WORKER_PROTOCOL")
         if angle is None or not math.isfinite(angle) or abs(angle) > rules.max_skew_degrees:
             if not item.review:
                 raise IsolationError("WORKER_PROTOCOL")
         _check_skew(item, rules, known, incomplete, stored)
     for source in (o for o in items if o.kind == "text_source"):
-        if source.text_source.orientation_applied != correction:
-            raise IsolationError("WORKER_PROTOCOL")
         if orientations:
             osd = orientations[0].engine
             if source.engine.version != osd.version or source.engine.parameters.get(

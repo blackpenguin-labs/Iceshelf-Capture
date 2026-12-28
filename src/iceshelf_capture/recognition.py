@@ -227,7 +227,7 @@ def check_stored_comparison(result: ObservationSet, page: int, profile) -> None:
                 "Skew evidence contradicts its measurements, its page, or the profile."
             ) from None
         try:
-            check_page(items)
+            check_page(items, profile.geometry)
         except IsolationError:
             raise CaptureError(CONTRADICTION) from None
         return

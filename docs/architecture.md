@@ -898,12 +898,14 @@ kept. Where a comparison would have been due, the orientation then stays uncerta
 text `OCR comparison stopped at the worker limits`, and the result is not cached; a page with a
 certain OSD result or without OCR is complete and cached as usual.
 
-Two checks hold for every page with or without this section, in worker answers, cached results, and
-stored observations (#89). A page is rendered once, so its orientation, skew, text source, and OCR
-lines name the same raster; only the records of a page that the worker limits stopped name none, and
-they hold no measurement. The corners of every OCR line show the applied turn, because the text
-layer takes their order as the writing direction; a raster whose page points cannot carry single
-pixels proves nothing here and is not refused.
+These checks hold for every page with or without this section, in worker answers, cached results,
+and stored observations (#89). A page is rendered once, so its orientation, skew, text source, and
+OCR lines name the same raster, and its size follows from its region; only the records of a page
+that the worker limits stopped name none, and they hold no measurement. The text source names the
+turn that the orientation proves, or none when the orientation is unknown, and then there is no skew
+angle either. The corners of every OCR line show the applied turn, because the text layer takes
+their order as the writing direction; a raster whose page points cannot carry single pixels proves
+nothing about this order.
 
 Measured on synthetic pages at 300 dpi (Tesseract 5.3.4): a receipt or letter takes 0.3 to 1.2
 seconds longer; a page full of 7-point text takes 13 seconds instead of 7, and 19 seconds when it

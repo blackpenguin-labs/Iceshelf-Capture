@@ -62,8 +62,13 @@ def raster_side(low: float, high: float, scale: float) -> int:
     difference of two ``float`` values, rounded once to ``float``, is the correctly rounded
     single-precision difference (53 >= 2 * 24 + 2 bits). A side that starts at 0 is the same
     in both precisions.
+
+    A side beyond single precision has no size at any ``scale`` and raises ``OverflowError``.
     """
-    return math.ceil(single(single(high) - single(low)) * scale)
+    side = single(single(high) - single(low))
+    if not math.isfinite(side):
+        raise OverflowError("A page side exceeds single precision.")
+    return math.ceil(side * scale)
 
 
 def expected_size(crop_box: Box, rotation: int, dpi: float) -> tuple[int, int]:

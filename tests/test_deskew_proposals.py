@@ -19,6 +19,7 @@ from iceshelf_capture.models_proposal import Proposal, ProposalReview
 from iceshelf_capture.models_recognition import CodeRules, RecognitionProfile, profile_digest
 from iceshelf_capture.proposals import propose
 from iceshelf_capture.publication import sha256
+from tests.rasters import LETTER
 
 ENGINE = Engine(name="synthetic-skew", version="1")
 
@@ -133,6 +134,7 @@ def test_propose_blocks_on_uncertain_skew_evidence(tmp_path):
             source_sha256=digest,
             profile=ref,
             engine=ENGINE,
+            raster=LETTER,
             **fields,
         )
 
@@ -189,6 +191,7 @@ def skewed_separator_set(path, profile, *, document_skew=None):
             source_sha256=digest,
             profile=ref,
             engine=ENGINE,
+            raster=LETTER,
             **fields,
         )
 
@@ -332,6 +335,7 @@ def observation_set(path: Path, profile, *, pages_with_skew):
                 source_sha256=digest,
                 profile=ref,
                 engine=ENGINE,
+                raster=LETTER,
                 text_source=TextSource(
                     page_class="scanned",
                     character_count=0,
@@ -349,6 +353,7 @@ def observation_set(path: Path, profile, *, pages_with_skew):
                     source_sha256=digest,
                     profile=ref,
                     engine=ENGINE,
+                    raster=LETTER,
                     skew_degrees=pages_with_skew[number],
                 )
             )

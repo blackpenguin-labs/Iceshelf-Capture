@@ -17,6 +17,7 @@ from iceshelf_capture.models_proposal import ProposalNotice, ProposalReview
 from iceshelf_capture.models_recognition import CodeRules, RecognitionProfile, profile_digest
 from iceshelf_capture.proposals import propose
 from iceshelf_capture.publication import sha256
+from tests.rasters import LETTER
 
 NO_LINES = ("No text lines for skew measurement",)
 
@@ -63,6 +64,7 @@ def _observations(path, profile, page_two_skew):
             source_sha256=digest,
             profile=ref,
             engine=ENGINE,
+            raster=LETTER,
             **fields,
         )
 

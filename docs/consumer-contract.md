@@ -210,7 +210,7 @@ code was. A consumer that meets a code it does not know falls back to its `actio
 | `OUTPUT_INVALID` | `operator` | The produced output failed verification; no result was published. Context `check` names the output check that failed, see [Output checks](#output-checks) |
 | `INTERNAL` | `operator` | An unexpected error outside the catalogue; context `type` is the exception type name |
 
-`OCR_UNAVAILABLE` is new after 0.2.0a4 (#76). Its three conditions were `INPUT_REJECTED` with the
+`OCR_UNAVAILABLE` is new in 0.2.0a5 (#76). Its three conditions were `INPUT_REJECTED` with the
 action `correct` before, which blamed the document. A consumer that does not know the code yet
 falls back to `operator`.
 
@@ -363,7 +363,7 @@ empty:
 {
   "schema_version": "readiness/1",
   "status": "not_ready",
-  "package_version": "0.2.0a4",
+  "package_version": "0.2.0a5",
   "checks": [
     {"check": "isolation", "target": null, "status": "failed", "reason": "isolation_unavailable"},
     {"check": "pdfium", "target": null, "status": "skipped", "reason": "no_worker_result"},
@@ -439,7 +439,7 @@ tables below against the code.
 - Supported Python versions, native dependency versions, and isolation prerequisites are in
   [Runtime compatibility](compatibility.md).
 
-### Orientation comparison after 0.2.0a4
+### Orientation comparison in 0.2.0a5
 
 `recognition-profile/1` accepts the optional `geometry.ocr_comparison` section
 (`min_characters`, `min_confidence`, `min_difference`). It decides a page whose OSD result is
@@ -462,7 +462,7 @@ It is off unless the profile names it.
 - 0.2.0a4 and older reject such a profile and such observations.
 - Recognition takes longer for uncertain pages, because they are read up to three times.
 
-### Text layers after 0.2.0a4
+### Text layers in 0.2.0a5
 
 The schema versions stay the same; two additions can appear in new text-layer plans and
 manifests, and a consumer with strict models of its own accepts them before upgrading:
@@ -523,7 +523,7 @@ Planning and Apply also check layout-dependent compatibility on the actual input
 
 Read a run's `features.json` by its `schema_version`. Version 0.1.0a22 writes
 `feature-report/5` (`FeatureReportV5`). `FeatureReport` still reads `feature-report/4`.
-After 0.2.0a4 a `feature-report/5` whose inputs lack any field that the writer always emits is
+Since 0.2.0a5 a `feature-report/5` whose inputs lack any field that the writer always emits is
 refused (#75); before, a missing field read as "feature absent". Reports of the writer and their
 bytes are unchanged, and `features/1` to `features/3` keep their defaults.
 After validating a version 5 report, `report.matches_catalog_plan(plan)` returns whether its

@@ -202,6 +202,6 @@ def test_a_helper_thread_starts_with_the_stop_signals_blocked():
     assert {signal.SIGINT, signal.SIGTERM} <= seen[0]
     assert mask() == before
     # A failed start restores the starter's mask as well.
-    with pytest.raises(RuntimeError):
+    with pytest.raises(ProtocolError):
         start_helper_thread(thread)
     assert mask() == before

@@ -73,7 +73,10 @@ def start_helper_thread(thread: threading.Thread) -> None:
     signal mask of the thread that starts it, which gets its own mask back afterwards.
     """
     with stop_signals_blocked():
-        thread.start()
+        try:
+            thread.start()
+        except RuntimeError:  # the thread limit of the process or the host is reached
+            raise ProtocolError("A helper thread could not be started.") from None
 
 
 @dataclass(frozen=True)

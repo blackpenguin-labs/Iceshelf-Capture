@@ -12,7 +12,7 @@ import pytest
 
 from iceshelf_capture import escl_protocol
 from iceshelf_capture import escl_pull as pull_module
-from iceshelf_capture.escl_protocol import Client, start_helper_thread
+from iceshelf_capture.escl_protocol import JOB_MAY_REMAIN, Client, start_helper_thread
 from iceshelf_capture.escl_stop import StopRequest, StopRequested
 from tests.escl_sim import EsclSimulator, e1_one_sheet
 from tests.escl_stop_pull import assert_stopped, pull
@@ -98,6 +98,33 @@ def test_at_any_line_of_the_wait_for_the_poller(signum):
     else:
         pytest.fail("the wait has more lines than expected")
     assert stopped > 5
+
+
+@pytest.mark.parametrize("stopped", [True, False])
+def test_a_job_is_accounted_for_when_no_thread_can_start(
+    roots, tls_material, signum, monkeypatch, stopped
+):
+    """Without its deadline timer no DELETE is sent; the report says the job may remain."""
+    start = threading.Thread.start
+    refused = []
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+
+        def starting(thread):
+            in_main = threading.current_thread() is threading.main_thread()
+            if in_main and any(r.method == "POST" for r in sim.requests):
+                if stopped and not refused:
+                    signal.raise_signal(signum)
+                refused.append(thread)
+                raise RuntimeError("can't start new thread")
+            start(thread)
+
+        monkeypatch.setattr(threading.Thread, "start", starting)
+        code, report, methods = pull(sim, roots)
+    assert len(refused) >= 2 and "DELETE" not in methods
+    if stopped:
+        assert_stopped(roots, signum, code, report)
+    assert (code, report["outcome"], report["reason"]) == (4, "failed", "transport_error")
+    assert report["error"].endswith(JOB_MAY_REMAIN)
 
 
 def test_on_entry_to_the_cleanup_of_a_request(roots, tls_material, signum, monkeypatch):

@@ -17,6 +17,8 @@ from corpus.eval_skew import FULL_LINES, judged, summarize
         # ``propose`` turns a page from 0.3 degrees on, so a level page must stay below.
         (0, 0.3, (), "wrong"),
         (0, -0.4, (), "wrong"),
+        (0, 0.299, (), "wrong"),  # Rounded to 0.30 first.
+        (0, -0.299, (), "wrong"),
         (0, 0.29, (), "right"),
         (0, -0.1, (), "right"),
         (4, None, ("Skew not measured reliably",), "not_measured"),

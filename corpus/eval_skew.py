@@ -8,7 +8,7 @@ from pathlib import Path
 
 from corpus.orientation_pages import CONTROLS, READABLE, pages
 from corpus.scansim import Distortion, simulate
-from iceshelf_capture.deskew_proposals import MIN_DESKEW_DEGREES
+from iceshelf_capture.deskew_proposals import MIN_DESKEW_DEGREES, quantize_degrees
 from iceshelf_capture.models_recognition import GeometryRules, RecognitionProfile
 from iceshelf_capture.recognition import recognize_pdf
 
@@ -36,7 +36,7 @@ def judged(expected, item):
     if item.review:
         return "not_measured"
     if not expected:  # A level page must not be turned at all.
-        return "right" if abs(item.skew_degrees) < MIN_DESKEW_DEGREES else "wrong"
+        return "right" if abs(quantize_degrees(item.skew_degrees)) < MIN_DESKEW_DEGREES else "wrong"
     error = abs(item.skew_degrees - expected)
     if error <= TOLERANCE:
         return "right"

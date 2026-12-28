@@ -944,13 +944,14 @@ below 0.25 and the angle lies inside the searched range:
    for skew measurement` when the layout analysis found none.
 
 An observation without an angle never blocks: `propose` leaves the page as it is, and adds a notice
-when it knows the page as scanned. It knows that from the text source, so a profile without `ocr`
-gives neither a correction nor a notice, as before.
+when it keeps the page and its text source names it `scanned` or `hybrid`. A `native` page and a
+profile without `ocr` get neither a correction nor a notice, as before.
 
 The skew observation keeps both measurements in `skew_comparison`. The parent derives the angle and
 the review from them again and rejects a worker answer or a cache entry that contradicts them or
-lacks them. `propose` and the text-layer plan reject a stored set that contradicts them. Stored sets
-from before this field stay valid.
+lacks them. `propose` and the text-layer plan reject a stored set that contradicts them, on every
+page, also one that the proposal excludes. A page that the worker limits stopped has no angle and
+no measurement. Stored sets from before this field stay valid.
 
 `corpus.eval_skew` measures six page kinds, clean and with blur, noise, low contrast and JPEG
 artifacts, turned by 0, 1, 2, 3, 4, 5, 7 and 10 degrees in both directions, at 200 dpi (Tesseract

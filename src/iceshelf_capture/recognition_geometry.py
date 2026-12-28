@@ -2,8 +2,11 @@
 
 import math
 
+from iceshelf_capture import orientation_comparison
 from iceshelf_capture.errors import IsolationError
+from iceshelf_capture.geometry import renderable, tells_pixels_apart
 from iceshelf_capture.models_observation import Observation
+from iceshelf_capture.ocr_limits import OVERFLOW
 
 
 def incomplete_geometry(profile, digest, page, ref, engine, code):
@@ -23,6 +26,36 @@ def incomplete_geometry(profile, digest, page, ref, engine, code):
         for kind, enabled in (("orientation", rules.orientation), ("skew", rules.skew))
         if enabled
     )
+
+
+def _check_comparison(item, items, profile, applied, incomplete):
+    """The comparison is present exactly when it was due and describes this page's own text."""
+    rules, found = profile.geometry, item.orientation_comparison
+    stopped = orientation_comparison.STOPPED in item.review
+    uncertain = (
+        rules.ocr_comparison is not None
+        and not orientation_comparison.osd_known(item, rules)
+        and not incomplete
+        and any(o.kind == "text_source" and o.text_source.decision == "ocr" for o in items)
+    )
+    lines = [o for o in items if o.kind == "ocr_text"]
+    if uncertain:
+        source = next(o for o in items if o.kind == "text_source")
+        if (
+            any(other.raster != item.raster for other in (source, *lines))
+            or item.raster.dpi != profile.dpi
+            or not renderable(item.raster)
+        ):
+            raise IsolationError("WORKER_PROTOCOL")
+    due = uncertain and tells_pixels_apart(item.raster)
+    if (found is not None) != (due and not stopped) or (stopped and not due):
+        raise IsolationError("WORKER_PROTOCOL")
+    if found is None:
+        return
+    if not orientation_comparison.matches_page(
+        item, applied, lines, truncated=OVERFLOW in source.review
+    ):
+        raise IsolationError("WORKER_PROTOCOL")
 
 
 def check_geometry(items, profile):
@@ -45,14 +78,15 @@ def check_geometry(items, profile):
     correction, known = 0, True
     if orientations:
         item = orientations[0]
-        known = (
-            item.orientation_degrees is not None
-            and item.orientation_confidence is not None
-            and item.orientation_confidence >= rules.min_orientation_confidence
-        )
+        try:
+            turn = orientation_comparison.correction(item, rules)
+        except ValueError:
+            raise IsolationError("WORKER_PROTOCOL") from None
+        known = turn is not None
         if known == bool(item.review) or not item.engine.parameters.get("osd"):
             raise IsolationError("WORKER_PROTOCOL")
-        correction = item.orientation_degrees if known else 0
+        correction = turn if known else 0
+        _check_comparison(item, items, profile, correction, incomplete)
     for item in skews:
         angle = item.skew_degrees
         if not known and angle is not None:

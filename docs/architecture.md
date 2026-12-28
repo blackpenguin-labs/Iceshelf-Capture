@@ -840,6 +840,77 @@ Excluded separator pages never block for orientation. Zero corrections add no ac
 Only compose/apply executes accepted rotations; `layout/1` and plan/3 are unchanged. The
 orientation hook is isolated from separator logic and future deskew proposals.
 
+### Comparing OCR readings when OSD is uncertain (#85)
+
+OSD needs a lot of text. A receipt or a table of numbers often stays below its threshold
+although a person, and OCR, can read the page. The optional `geometry.ocr_comparison` section
+of the profile decides such a page by reading it. Without the section nothing changes; it
+needs `orientation` and `ocr`.
+
+The comparison runs only when the OSD result does not count as known (no result, or below
+`min_orientation_confidence`) and only for a page that OCR reads anyway. A page with a certain
+OSD result is read once, as before. The rule `ocr-comparison/1`:
+
+1. Read the page as displayed. Count the characters that carry text (letters and digits) and
+   weight the line confidence with them. Tesseract turns sideways text itself and reads it as
+   confidently as upright text, so confidence alone cannot see a quarter turn. The line boxes
+   can: characters in lines that are taller than wide count as *crosswise*. A box without an area
+   does not count.
+2. With fewer than `min_characters` in total, stop: undecided.
+3. If most characters are crosswise, read the page at 90 and 270, else at 180.
+4. The two directions of that axis compete; after a crosswise first reading, that reading itself
+   does not. The one with the higher confidence wins if it has at least `min_characters` (default
+   20), a confidence of at least `min_confidence` (default 0.6), a lead of at least `min_difference`
+   (default 0.3) over the other direction, at most half as many crosswise as other characters, and
+   if the other direction was read with at least half as many characters. Otherwise the page stays
+   undecided. Confidences count with six decimals, so 0.7 leads 0.4 by exactly 0.3.
+5. A reading that hit the OCR output bound (`truncated`) covers only a part of the page. With one
+   such reading the page stays undecided.
+
+A page whose page points cannot carry single pixels is not compared and stays uncertain, as
+without the option. No real page is affected: at 300 dpi its MediaBox would have to reach more
+than 2^46 points from the origin, or its visible region would have to be a tiny sliver.
+
+A decided page is processed as if OSD had been certain: the raster is turned, the winning reading
+becomes the page text without another pass, skew is measured, and for a correction other than 0
+`propose` adds the `rotate` action with this evidence. An undecided page behaves as without the
+option: `uncertain_orientation`, no turn. The raw OSD fields keep their measured values in every
+case.
+
+The orientation observation records the rule, the measurements of every reading, and the decision in
+`orientation_comparison`. The parent process recomputes the decision from the measurements and the
+profile, and rejects a comparison that is missing where it was due, present where OSD was certain,
+or that does not match the applied turn. It also measures the reading of the applied turn again from
+the page's OCR lines: their text, confidences, and corners on the upright raster must give exactly
+the stored numbers. The other readings leave no lines behind, so their numbers are the worker's
+word. These checks hold for worker answers, for cached results, and again when `propose` or a
+text-layer plan takes up stored observations of a profile with this section; `propose` checks the
+pages it keeps, not excluded separator sheets and blank pages. Observations of a page that the set
+does not name are refused too. A successful worker answer never calls a page incomplete, and it
+holds a comparison only if the request allowed one. A stored
+incomplete page is taken up only as the parent records it: without lines, turn, or angle.
+
+A page is read up to three times, so a job of such a profile holds one page instead of two. If it
+exceeds its time or memory limit, the parent reads the page once more without the comparison. If
+that attempt fails too, the page is incomplete, as without the option. If it succeeds, its text is
+kept. Where a comparison would have been due, the orientation then stays uncertain with the review
+text `OCR comparison stopped at the worker limits`, and the result is not cached; a page with a
+certain OSD result or without OCR is complete and cached as usual.
+
+Measured on synthetic pages at 300 dpi (Tesseract 5.3.4): a receipt or letter takes 0.3 to 1.2
+seconds longer; a page full of 7-point text takes 13 seconds instead of 7, and 19 seconds when it
+lies sideways.
+
+The limits come from a synthetic calibration with 24 page kinds, upright and upside down. Pages
+with readable text differ by 0.26 to 0.96, most of them by far more than the limit; pages that
+read the same both ways by at most 0.15. No page was turned the wrong way. Limits of the rule:
+it was not measured on real scans, handwriting, or photos. A script outside the profile
+languages usually stays undecided. `corpus.eval_orientation` repeats the measurement on seven
+page kinds in all four directions and fails on a single wrong turn.
+
+Profiles without the section keep their digest, and observations without a comparison keep
+their JSON; `orientation_comparison` is absent there.
+
 Compatibility: these are additive extensions of **unreleased** recognition-profile/1,
 observation/1 and proposal/1. The new defaulted geometry/text-source fields change canonical
 model serialization and hashes; regenerate recognition/proposals and text-layer plans from

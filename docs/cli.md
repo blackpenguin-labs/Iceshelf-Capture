@@ -428,6 +428,9 @@ iceshelf-capture textlayer apply layer.json --run run --observations observation
   scanned pages get OCR. Pages turned by 90/180/270 degrees are recognized upright.
 - `propose` turns separator codes, confident orientation, and confident skew into a layout;
   uncertain evidence produces a review item instead of a change.
+- `"geometry": {"ocr_comparison": {}}` in the profile decides pages with an uncertain
+  orientation, such as receipts, by reading them in the possible directions
+  ([rule and limits](architecture.md#comparing-ocr-readings-when-osd-is-uncertain-85)).
 - AI document boundaries (#68): `iceshelf-capture propose ... --boundary-policy policy.json --boundaries
   boundaries.json` (one `boundary-set/1` per input, in input order) adds model-produced
   boundary evidence under an owner policy (`boundary-policy/1`: threshold, exact approved

@@ -142,7 +142,12 @@ a verbatim guarantee. Real-scan quality remains owner-controlled future evaluati
 ## Orientation, text layer, and zones
 
 - `python -m corpus.eval_orientation` calibrates OSD confidence and clockwise skew on synthetic
-  OCR sheets.
+  OCR sheets. It also runs the OCR comparison on receipts, tables of numbers, short texts and
+  letters, and on pages that show no direction (blank, one word, characters that read both
+  ways), each in all four directions. `wrong_turns` lists every wrong turn of the
+  comparison; one is enough to fail, and so is an entry in `not_compared`, a
+  page that lost its comparison to the worker limits. `wrong_osd_results` lists certain but wrong OSD results on
+  the same pages; the comparison profile never applies them. It takes about two minutes.
 - `python -m corpus.eval_textlayer` runs a searchable-PDF sheet end to end through the CLI and
   checks it with independent extraction and 150-DPI pixels; `eval_quarter_textlayer` covers
   content quarter-turns without `/Rotate`.

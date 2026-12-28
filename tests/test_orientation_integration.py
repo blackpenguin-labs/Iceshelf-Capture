@@ -5,14 +5,22 @@ import io
 import pikepdf
 import pytest
 
-from corpus.eval_orientation import sheet
+from corpus.eval_orientation import rotated, sheet
 from corpus.eval_textlayer import evaluate
+from corpus.orientation_pages import pages
 from corpus.scansim import Distortion, simulate
 from iceshelf_capture.geometry import RasterGeometry, point_to_pixel
 from iceshelf_capture.models_observation import Engine, ProfileRef
-from iceshelf_capture.models_recognition import GeometryRules, OCRRules, RecognitionProfile
+from iceshelf_capture.models_recognition import (
+    GeometryRules,
+    OCRRules,
+    OrientationComparisonRules,
+    RecognitionProfile,
+)
 from iceshelf_capture.native_ocr import line_observations
 from iceshelf_capture.native_tesseract import Line
+from iceshelf_capture.proposals import propose
+from iceshelf_capture.recognition import recognize_pdf
 from iceshelf_capture.recognition_context import PageContext
 
 pytestmark = pytest.mark.tessdata
@@ -108,3 +116,21 @@ def test_osd_and_ocr_handles_reused_per_job(tmp_path, monkeypatch):
         "text_source",
         "ocr_text",
     }
+
+
+def test_an_upside_down_receipt_with_an_uncertain_osd_result_is_turned(tmp_path):
+    path = tmp_path / "receipt.pdf"
+    path.write_bytes(rotated(simulate(pages(["receipt"]), [Distortion()]), 180))
+    policy = RecognitionProfile(
+        name="receipt",
+        revision=1,
+        dpi=200,
+        ocr=OCRRules(languages=("deu",)),
+        geometry=GeometryRules(ocr_comparison=OrientationComparisonRules()),
+    )
+    result = recognize_pdf(path, policy)
+    item = next(o for o in result.observations if o.kind == "orientation")
+    assert item.orientation_confidence < policy.geometry.min_orientation_confidence
+    proposal = propose([path], [result], policy)
+    assert proposal.layout.outputs[0].pages == ("1:1@180",)
+    assert not proposal.review

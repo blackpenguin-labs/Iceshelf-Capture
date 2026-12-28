@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from iceshelf_capture.artifact_store import ArtifactKey, ArtifactStore
 from iceshelf_capture.models_observation import ObservationSet
 from iceshelf_capture.models_recognition import profile_digest
+from iceshelf_capture.orientation_comparison import STOPPED
 from iceshelf_capture.publication import canonical_json, sha256
 
 
@@ -38,6 +39,8 @@ def artifact_key(digest, page, profile, engine, renderer):
 
 def reusable(result: ObservationSet) -> bool:
     sources = [o for o in result.observations if o.kind == "text_source"]
+    if any(STOPPED in o.review for o in result.observations if o.kind == "orientation"):
+        return False  # The worker limits cut the comparison short; another run may finish it.
     return len(sources) == 1 and sources[0].text_source.status != "incomplete"
 
 

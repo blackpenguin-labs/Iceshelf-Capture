@@ -1,11 +1,12 @@
 """Child-only PDF page classification, line OCR, and registered zone crops (#11a)."""
 
 import math
+from dataclasses import dataclass
 
 import pypdfium2 as pdfium
 
 from iceshelf_capture.errors import CaptureError
-from iceshelf_capture.geometry import point_to_pixel, quad_to_points
+from iceshelf_capture.geometry import original_pixel, point_to_pixel, quad_to_points
 from iceshelf_capture.models_observation import Engine, Observation, TextSource
 from iceshelf_capture.native_raster import visible_crop_box
 from iceshelf_capture.native_tesseract import MAX_PAGE_TEXT
@@ -84,15 +85,14 @@ def classify(document, number, *, boxes, reasons=None):
 
 
 def line_observations(
-    engine, image, geometry, context, *, offset=(0, 0), zone=False, orientation=0
+    engine, image, geometry, context, *, offset=(0, 0), zone=False, orientation=0, read=None
 ):
-    lines, reasons = engine.read(image, geometry.dpi, zone=zone)
+    """Line observations of an upright image, or of its earlier reading ``read``."""
+    lines, reasons = engine.read(image, geometry.dpi, zone=zone) if read is None else read
     observations = []
     for line in lines:
         x0, y0, x1, y1 = line.box
         dx, dy = offset
-        from iceshelf_capture.native_geometry import original_pixel
-
         corners = ((x0 + dx, y0 + dy), (x1 + dx, y0 + dy), (x1 + dx, y1 + dy), (x0 + dx, y1 + dy))
         polygon = quad_to_points(
             geometry,
@@ -123,7 +123,18 @@ def line_observations(
     return observations, reasons
 
 
-def read_page(document, image, geometry, context, engine, *, orientation=0):
+@dataclass(frozen=True)
+class PageSelection:
+    """The measured page class and whether the profile lets OCR read this page."""
+
+    page_class: str
+    character_count: int
+    image_coverage: float
+    selected: bool
+    review: tuple[str, ...]
+
+
+def select_page(document, geometry, context) -> PageSelection:
     rules = context.profile.ocr
     classification_review = []
     # The rendered page's geometry holds its resolved MediaBox and visible region.
@@ -138,8 +149,13 @@ def read_page(document, image, geometry, context, engine, *, orientation=0):
         or kind == "scanned"
         or (rules.pages == "scanned_and_hybrid" and kind == "hybrid")
     )
+    return PageSelection(kind, count, coverage, selected, tuple(classification_review))
+
+
+def read_page(selection, image, geometry, context, engine, *, orientation=0, read=None):
+    selected = selection.selected
     lines, reasons = (
-        line_observations(engine, image, geometry, context, orientation=orientation)
+        line_observations(engine, image, geometry, context, orientation=orientation, read=read)
         if selected
         else ([], ())
     )
@@ -151,21 +167,19 @@ def read_page(document, image, geometry, context, engine, *, orientation=0):
         profile=context.profile_ref,
         raster=geometry,
         text_source=TextSource(
-            page_class=kind,
-            character_count=count,
-            image_coverage=coverage,
+            page_class=selection.page_class,
+            character_count=selection.character_count,
+            image_coverage=selection.image_coverage,
             decision="ocr" if selected else "text_layer",
             status="complete" if selected else "not_required",
             orientation_applied=orientation,
         ),
-        review=(*classification_review, *reasons),
+        review=(*selection.review, *reasons),
     )
     return [source, *lines]
 
 
 def read_zone(image, geometry, context, polygon, name, engine, *, orientation=0):
-    from iceshelf_capture.native_geometry import original_pixel
-
     pixels = [point_to_pixel(geometry, *point) for point in polygon]
     # Invert original_pixel using the upright raster's dimensions and the reverse turn.
     pixels = [original_pixel(p, image.width, image.height, (-orientation) % 360) for p in pixels]

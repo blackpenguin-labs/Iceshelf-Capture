@@ -31,6 +31,7 @@ from iceshelf_capture.models_textlayer import (
 )
 from iceshelf_capture.ocr_limits import OVERFLOW
 from iceshelf_capture.publication import canonical_json, sha256
+from iceshelf_capture.recognition import check_stored_comparison
 from iceshelf_capture.status import MAX_JSON_BYTES, run_status
 from iceshelf_capture.textlayer_stream import alphabet, program
 from iceshelf_capture.worker_protocol import Engine, WorkerRequest
@@ -219,6 +220,7 @@ def observations(paths, manifest, profiles):
                 raise CaptureError(
                     "OCR lines require an OCR profile, nonempty text and confidence."
                 )
+            check_stored_comparison(observed, int(page_id.rpartition(":")[2]), profile)
             by_page[page_id] = (sources, lines, profile)
     if len({item.sha256 for item in bindings}) != len(bindings):
         raise CaptureError("Duplicate observation set.")

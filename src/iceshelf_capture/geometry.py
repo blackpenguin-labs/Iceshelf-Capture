@@ -15,10 +15,12 @@ from typing import Literal
 
 from pydantic import Field
 
+from iceshelf_capture.limits import MAX_PAGE_PIXELS, MAX_SIDE_PX
 from iceshelf_capture.models import Record
 
 Box = tuple[float, float, float, float]  # PDF user space: x0, y0, x1, y1 (y upward)
 Point = tuple[float, float]
+MAX_SINGLE = (2 - 2**-23) * 2.0**127  # the largest finite IEEE 754 single-precision value
 
 
 class RasterGeometry(Record):
@@ -73,6 +75,41 @@ def expected_size(crop_box: Box, rotation: int, dpi: float) -> tuple[int, int]:
     return (height, width) if rotation in (90, 270) else (width, height)
 
 
+def renderable(geometry: RasterGeometry) -> bool:
+    """Whether the renderer can produce this raster (``native_raster.page_geometry``).
+
+    Its boxes hold finite single-precision coordinates. It has a visible region inside the
+    MediaBox, the size that follows from the region, and no more pixels than the raster limits
+    allow.
+    """
+    media, crop = geometry.media_box, geometry.crop_box
+    width, height = geometry.width_px, geometry.height_px
+    if (
+        not all(abs(value) <= MAX_SINGLE and single(value) == value for value in (*media, *crop))
+        or not (media[0] <= crop[0] < crop[2] <= media[2])
+        or not (media[1] <= crop[1] < crop[3] <= media[3])
+        or max(width, height) > MAX_SIDE_PX
+        or width * height > MAX_PAGE_PIXELS
+    ):
+        return False
+    try:
+        return expected_size(crop, geometry.rotation_clockwise, geometry.dpi) == (width, height)
+    except OverflowError:  # two valid coordinates whose distance is not one
+        return False
+
+
+def tells_pixels_apart(geometry: RasterGeometry) -> bool:
+    """Whether ``page-points/1`` carries whole pixels of a ``renderable`` raster there and back.
+
+    Page points count from the MediaBox. Far from it, or on a sliver of a page, one pixel can be
+    less than the step between two numbers. Eight steps per pixel leave room for the rounding of
+    both directions.
+    """
+    x0, y0, x1, y1 = (abs(value) for value in geometry.media_box)
+    _, _, scale_u, scale_v = _unrotated(geometry)
+    return 8 * math.ulp(max(x0, x1)) * scale_u <= 1 and 8 * math.ulp(max(y0, y1)) * scale_v <= 1
+
+
 def _unrotated(geometry: RasterGeometry) -> tuple[float, float, float, float]:
     """Unrotated raster size and the effective per-axis scale (pixels per point).
 
@@ -123,6 +160,18 @@ def point_to_pixel(geometry: RasterGeometry, x: float, y: float) -> Point:
     if rotation == 180:
         return (width0 - u, height0 - v)
     return (v, width0 - u)
+
+
+def original_pixel(point, width, height, degrees):
+    """Inverse clockwise turn for continuous pixel edges (not pixel-center indices)."""
+    x, y = point
+    if degrees == 90:
+        return y, height - x
+    if degrees == 180:
+        return width - x, height - y
+    if degrees == 270:
+        return width - y, x
+    return point
 
 
 def quad_to_points(geometry: RasterGeometry, quad: tuple[Point, ...]) -> tuple[Point, ...]:

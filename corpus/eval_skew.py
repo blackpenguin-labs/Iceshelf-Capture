@@ -33,7 +33,7 @@ PROFILE = RecognitionProfile(
 
 def judged(expected, item):
     """How good an angle is; ``hidden`` is a turned page that passes as level."""
-    if item.review:
+    if item.skew_degrees is None:  # An angle beyond the maximum has a review and is judged.
         return "not_measured"
     if not expected:  # A level page must not be turned at all.
         return "right" if abs(quantize_degrees(item.skew_degrees)) < MIN_DESKEW_DEGREES else "wrong"

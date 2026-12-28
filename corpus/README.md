@@ -150,7 +150,8 @@ a verbatim guarantee. Real-scan quality remains owner-controlled future evaluati
   the same pages; the comparison profile never applies them. It takes about two minutes.
 - `python -m corpus.eval_skew` turns six page kinds, clean and noisy, by known angles from −10° to
   10° and counts right, imprecise, wrong, hidden (a turned page reported as level), and not measured
-  skews. A wrong or hidden one fails, and so does a page with three or more full lines that is not
+  skews. An angle beyond the profile maximum, which blocks a proposal, is judged like every other
+  angle. A wrong or hidden one fails, and so does a page with three or more full lines that is not
   measured (about 3 minutes).
 - `python -m corpus.eval_textlayer` runs a searchable-PDF sheet end to end through the CLI and
   checks it with independent extraction and 150-DPI pixels; `eval_quarter_textlayer` covers

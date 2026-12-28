@@ -209,6 +209,19 @@ def test_an_excluded_page_is_held_to_its_measurements_too(tmp_path):
 
 
 @pytest.mark.tessdata
+def test_a_measurement_belongs_to_a_page_that_the_stored_set_names(tmp_path):
+    path = scanned(tmp_path, "letter", 0)
+    result = recognize_pdf(path, PROFILE)
+    unnamed = result.model_copy(update={"pages": ()})
+    with pytest.raises(CaptureError, match="evidence contradicts"):
+        propose([path], [unnamed], PROFILE)
+    # Without measurements the page counts as not covered, as before.
+    old = tuple(changed(result.observations, skew_comparison=None))
+    unnamed = unnamed.model_copy(update={"observations": old})
+    assert propose([path], [unnamed], PROFILE).layout is None
+
+
+@pytest.mark.tessdata
 def test_an_unfinished_page_has_no_measurement(measured_page):
     source = next(o for o in measured_page if o.kind == "text_source")
     unfinished = source.text_source.model_copy(update={"status": "incomplete"})

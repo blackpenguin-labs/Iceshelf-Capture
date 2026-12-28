@@ -7,7 +7,13 @@ same text upside down. It also reads lines that run crosswise, by turning them i
 confidence alone cannot separate 0 from 90 degrees; the shape of the line boxes does.
 """
 
-from iceshelf_capture.geometry import original_pixel, point_to_pixel, quad_to_points
+from iceshelf_capture.geometry import (
+    original_pixel,
+    point_to_pixel,
+    quad_to_points,
+    renderable,
+    tells_pixels_apart,
+)
 from iceshelf_capture.models_observation import (
     Observation,
     OrientationComparison,
@@ -124,25 +130,53 @@ def correction(item: Observation, rules: GeometryRules) -> int | None:
     return found.orientation_degrees
 
 
+def _read_corners(line: Observation, raster, applied: int):
+    """The corners of a line on the raster that OCR read, and the size of that raster."""
+    width, height = raster.width_px, raster.height_px
+    if applied in (90, 270):
+        width, height = height, width
+    # The reverse turn of the upright raster leads from the displayed page back to it.
+    return (
+        tuple(
+            original_pixel(point_to_pixel(raster, *corner), width, height, -applied % 360)
+            for corner in line.location
+        ),
+        width,
+        height,
+    )
+
+
+def reads_along(line: Observation, raster, applied: int) -> bool:
+    """Whether the corner order of an OCR line shows the applied turn of its page.
+
+    The order, top left first and then clockwise as OCR saw the line, is its writing direction.
+    Half a pixel of tolerance keeps the lines of earlier versions. A raster whose page points
+    do not carry single pixels, or that no renderer produces, proves nothing.
+    """
+    if len(line.location or ()) != 4:
+        return False
+    if raster is None or not renderable(raster) or not tells_pixels_apart(raster):
+        return True
+    (left, top), upper_right, (right, bottom), lower_left = _read_corners(line, raster, applied)[0]
+    box = (right, top, left, bottom)
+    return (
+        left <= right + 0.5
+        and top <= bottom + 0.5
+        and all(
+            abs(value - side) <= 0.5
+            for value, side in zip((*upper_right, *lower_left), box, strict=True)
+        )
+    )
+
+
 def _pixel_box(line: Observation, raster, applied: int):
     """The box in which OCR read a page line on the turned raster, from its stored corners."""
     if len(line.location or ()) != 4:
         raise ValueError("A compared line needs its place on the raster.")
     if line.value is None or line.confidence is None:
         raise ValueError("A compared line needs its text and confidence.")
-    width, height = raster.width_px, raster.height_px
-    if applied in (90, 270):
-        width, height = height, width
-    # The reverse turn of the upright raster leads from the displayed page back to it.
-    (x0, y0), (x1, y1) = (
-        tuple(
-            round(value)
-            for value in original_pixel(
-                point_to_pixel(raster, *line.location[corner]), width, height, -applied % 360
-            )
-        )
-        for corner in (0, 2)
-    )
+    read, width, height = _read_corners(line, raster, applied)
+    (x0, y0), (x1, y1) = (tuple(round(value) for value in read[corner]) for corner in (0, 2))
     # The worker projects whole pixels with the same functions, so an honest line has exactly
     # these corners, also where a distant MediaBox edge makes page points coarser.
     corners = ((x0, y0), (x1, y0), (x1, y1), (x0, y1))

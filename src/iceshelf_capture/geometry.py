@@ -35,13 +35,12 @@ class RasterGeometry(Record):
 def single(value: float) -> float:
     """``value`` rounded to IEEE 754 single precision (nearest, ties to even), as C ``float``.
 
-    A value beyond the single-precision range is returned unchanged: PDFium's result would
-    be infinite, and the raster limits refuse such a page either way.
+    A value beyond the single-precision range becomes infinite, as in PDFium.
     """
     try:
         (rounded,) = struct.unpack("f", struct.pack("f", value))
-    except OverflowError:
-        return value
+    except OverflowError:  # Python 3.13 and later raise here, 3.12 packs the infinity.
+        return math.copysign(math.inf, value)
     return rounded
 
 

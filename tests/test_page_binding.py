@@ -1,0 +1,174 @@
+"""Every record of a page names its one raster and the turn in which OCR read it (#89)."""
+
+import pytest
+
+from iceshelf_capture import orientation_comparison as comparison
+from iceshelf_capture.errors import CaptureError, IsolationError
+from iceshelf_capture.geometry import MAX_SINGLE, expected_size, renderable, single
+from iceshelf_capture.models_observation import ObservationSet, SkewComparison
+from iceshelf_capture.recognition import check_stored_comparison
+from iceshelf_capture.recognition_geometry import check_geometry
+from tests.test_orientation_comparison import (
+    COMPARED,
+    RASTER,
+    REVIEW,
+    UPSIDE_DOWN,
+    item,
+    line,
+    page_items,
+    profile,
+)
+
+TURNED = RASTER.model_copy(update={"rotation_clockwise": 180})
+SKEW = {
+    "skew_degrees": 2.0,
+    "skew_comparison": SkewComparison(
+        layout_degrees=2.0, profile_degrees=2.0, distinctness=20.0, rival=0.1
+    ),
+}
+CERTAIN = (180, 12.0)
+
+
+def with_skew(page, raster=RASTER):
+    return [*page, item("skew", **SKEW).model_copy(update={"raster": raster})]
+
+
+def stored(items):
+    return ObservationSet(
+        operation="recognize", source_sha256="b" * 64, pages=(1,), observations=tuple(items)
+    )
+
+
+def policies(**geometry):
+    """The profile without the comparison option, and with it."""
+    return tuple(
+        each.model_copy(update={"dpi": RASTER.dpi})
+        for each in (profile(**geometry), profile(ocr_comparison=COMPARED.geometry.ocr_comparison))
+    )
+
+
+PLAIN, _ = policies()
+
+
+def refused(items, policy):
+    with pytest.raises(IsolationError, match="WORKER_PROTOCOL"):
+        check_geometry(items, policy)
+    with pytest.raises(CaptureError, match="Orientation evidence"):
+        check_stored_comparison(stored(items), 1, policy)
+
+
+def with_skew_rule(policy):
+    geometry = policy.geometry.model_copy(update={"skew": True})
+    return policy.model_copy(update={"geometry": geometry})
+
+
+@pytest.mark.parametrize(
+    "page, policy",
+    [
+        (page_items(None, osd=CERTAIN), PLAIN),
+        (page_items(None, osd=CERTAIN), COMPARED),
+        (page_items(UPSIDE_DOWN), COMPARED),
+        (page_items(None, applied=0, review=REVIEW), PLAIN),
+    ],
+    ids=["certain", "certain-with-option", "compared", "uncertain"],
+)
+def test_a_skew_names_the_raster_of_its_page(page, policy):
+    policy = with_skew_rule(policy)
+    if page[0].review:
+        reason = "Orientation unknown; skew not measured"
+        honest = [*page, item("skew", review=(reason,))]
+        other = [*page, honest[-1].model_copy(update={"raster": TURNED})]
+    else:
+        honest, other = with_skew(page), with_skew(page, TURNED)
+    check_geometry(honest, policy)
+    check_stored_comparison(stored(honest), 1, policy)
+    refused(other, policy)
+
+
+PAGES = {
+    "certain": ((180, 12.0), (), 180),
+    "uncertain": ((180, 3.0), REVIEW, 0),
+    "stopped": ((180, 3.0), (*REVIEW, comparison.STOPPED), 0),
+}
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+@pytest.mark.parametrize("name", PAGES)
+def test_ocr_lines_show_the_applied_turn(name, rotation):
+    osd, review, applied = PAGES[name]
+    size = (278, 139) if rotation in (90, 270) else (139, 278)
+    raster = RASTER.model_copy(
+        update={"rotation_clockwise": rotation, "width_px": size[0], "height_px": size[1]}
+    )
+    policy = COMPARED if name == "stopped" else PLAIN
+    for turn in (0, 90, 180, 270):
+        page = page_items(
+            None,
+            osd=osd,
+            review=review,
+            applied=applied,
+            lines=[line(turn, raster=raster), line(applied, raster=raster)],
+        )
+        page = [each.model_copy(update={"raster": raster}) for each in page]
+        if turn == applied:
+            check_geometry(page, policy)
+            check_stored_comparison(stored(page), 1, policy)
+        else:
+            refused(page, policy)
+
+
+@pytest.mark.parametrize("turn", [90, 180, 270])
+def test_every_certain_turn_is_accepted(turn):
+    page = page_items(None, osd=(turn, 12.0), applied=turn)
+    check_geometry(page, PLAIN)
+    check_stored_comparison(stored(page), 1, PLAIN)
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        line(180).location[:3],
+        tuple(line(180).location[i] for i in (0, 3, 2, 1)),  # mirrored
+        ((float("nan"), 1.0), *line(180).location[1:]),
+    ],
+    ids=["three-corners", "mirrored", "nan"],
+)
+def test_a_line_without_a_direction_is_refused(location):
+    odd = line(180).model_copy(update={"location": location})
+    refused(page_items(None, osd=CERTAIN, lines=[line(180), odd]), PLAIN)
+
+
+def test_a_flat_line_and_coarse_page_points_prove_no_direction():
+    flat = line(180, box=(10, 20, 10, 20))
+    check_geometry(page_items(None, osd=CERTAIN, lines=[flat]), PLAIN)
+    raster = RASTER.model_copy(update={"media_box": (0, 0, 100, 2.0**60)})
+    page = page_items(None, osd=CERTAIN, lines=[line(180, raster=raster)])
+    check_geometry([each.model_copy(update={"raster": raster}) for each in page], PLAIN)
+
+
+def test_a_size_beyond_single_precision_is_infinite_on_every_python():
+    assert single(2 * MAX_SINGLE) == float("inf")
+    assert single(-2 * MAX_SINGLE) == float("-inf")
+    assert single(MAX_SINGLE) == MAX_SINGLE
+    with pytest.raises(OverflowError):
+        expected_size((-MAX_SINGLE, 0.0, MAX_SINGLE, 1.0), 0, 1e-38)
+
+
+def test_a_box_wider_than_single_precision_is_refused_at_any_resolution():
+    width = 2 * MAX_SINGLE
+    dpi = 72 * 99.5 / width
+    box = (-MAX_SINGLE, 0, MAX_SINGLE, MAX_SINGLE)
+    raster = RASTER.model_copy(
+        update={"media_box": box, "crop_box": box, "dpi": dpi, "width_px": 100, "height_px": 50}
+    )
+    assert not renderable(raster)
+    half = raster.model_copy(
+        update={"media_box": (0, *box[1:]), "crop_box": (0, *box[1:]), "width_px": 50}
+    )
+    assert renderable(half)
+
+
+def test_the_records_survive_a_round_trip_through_json():
+    page = with_skew(page_items(None, osd=CERTAIN))
+    again = ObservationSet.model_validate_json(stored(page).model_dump_json())
+    check_stored_comparison(again, 1, with_skew_rule(PLAIN))

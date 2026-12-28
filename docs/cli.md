@@ -429,7 +429,9 @@ iceshelf-capture textlayer apply layer.json --run run --observations observation
 - `propose` turns separator codes, confident orientation, and confident skew into a layout;
   uncertain evidence produces a review item instead of a change.
 - `"geometry": {"ocr_comparison": {}}` in the profile decides pages with an uncertain
-  orientation, such as receipts, by reading them in the possible directions
+  orientation, such as receipts, by reading them in the possible directions. The profile also
+  needs `orientation` (on by default) and an `ocr` section, and only pages that OCR reads are
+  compared
   ([rule and limits](architecture.md#comparing-ocr-readings-when-osd-is-uncertain-85)).
 - The skew of a page is measured twice. When the measurements cannot confirm an angle, `propose`
   leaves the page as it is. It adds a notice for a page that it keeps and whose text source is

@@ -210,8 +210,9 @@ code was. A consumer that meets a code it does not know falls back to its `actio
 | `OUTPUT_INVALID` | `operator` | The produced output failed verification; no result was published. Context `check` names the output check that failed, see [Output checks](#output-checks) |
 | `INTERNAL` | `operator` | An unexpected error outside the catalogue; context `type` is the exception type name |
 
-`OCR_UNAVAILABLE` is new in 0.2.0a5 (#76). Its three conditions were `INPUT_REJECTED` with the
-action `correct` before, which blamed the document. A consumer that does not know the code yet
+`OCR_UNAVAILABLE` is new in 0.2.0a5 (#76). Missing language data, a missing glyphless font, and an
+engine that does not start were `INPUT_REJECTED` with the action `correct` before, which blamed the
+document; a missing engine library was `WORKER_CRASH`. A consumer that does not know the code yet
 falls back to `operator`.
 
 The seven older isolation codes keep their names and meaning. `WORKER_CRASH` still covers both an
@@ -446,8 +447,8 @@ tables below against the code.
 uncertain by comparing OCR readings ([rule and limits](architecture.md#comparing-ocr-readings-when-osd-is-uncertain-85)).
 It is off unless the profile names it.
 
-- Existing profiles keep their digest, and stored observations, proposals, and cached
-  recognition stay valid.
+- Existing profiles keep their digest, and stored observations and proposals stay valid. Entries of
+  a recognition store stay readable, but `0.2.0a5` does not reuse those of older versions (#74).
 - With the section, an `orientation` observation can carry `orientation_comparison`. A consumer
   with strict models of its own accepts the field before it enables the option. The OSD fields
   keep their raw values: `orientation_confidence` below the threshold with an empty `review`

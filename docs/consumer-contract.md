@@ -457,8 +457,8 @@ It is off unless the profile names it.
   every page it keeps (separator sheets and blank pages are excluded before), the text-layer plan
   for every page of the set. If the orientation or a due comparison is missing there, or contradicts
   its page, the set is refused. So is a set with observations of a page that its `pages` do not name.
-- A page with a MediaBox edge more than 2^40 points from the origin is not compared; its orientation
-  stays uncertain, as without the option.
+- A page with extreme box coordinates, whose page points cannot carry single pixels, is not
+  compared; its orientation stays uncertain, as without the option.
 - 0.2.0a4 and older reject such a profile and such observations.
 - Recognition takes longer for uncertain pages, because they are read up to three times.
 

@@ -14,8 +14,11 @@ from corpus.eval_skew import FULL_LINES, judged, summarize
         (4, 3.6, (), "imprecise"),
         (4, 2.0, (), "wrong"),
         (4, 0.0, (), "hidden"),
-        (0, 0.4, (), "imprecise"),
-        (0, 0.1, (), "right"),
+        # ``propose`` turns a page from 0.3 degrees on, so a level page must stay below.
+        (0, 0.3, (), "wrong"),
+        (0, -0.4, (), "wrong"),
+        (0, 0.29, (), "right"),
+        (0, -0.1, (), "right"),
         (4, None, ("Skew not measured reliably",), "not_measured"),
     ],
 )

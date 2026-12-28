@@ -486,7 +486,10 @@ field is additive: stored observations without it stay valid, and no profile dig
 consumer sees differently:
 
 - A turned page that was reported as `0.0` or without text lines now gets its angle, or no angle
-  and a review text. `propose` adds a notice for a page without an angle and never blocks on it.
+  and a review text. `propose` never blocks on a page without an angle. It adds a notice for it when
+  the profile has an `ocr` section; without one it neither corrects skew nor reports it, as before.
+- `propose` and the text-layer plan reject a stored set whose angle does not follow from its
+  `skew_comparison`.
 - The range in which pages with three or more full text lines are measured is −10° to 10°, within
   0.3°, on synthetic pages. `max_skew_degrees` (default 5) still limits what is proposed.
 - Cached recognition results of earlier versions are recognized again.

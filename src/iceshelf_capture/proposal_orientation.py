@@ -20,9 +20,10 @@ def propose_orientation(obs, page, human, pid, profile, actions, review, notices
     if not rules or not rules.orientation:
         if items:
             raise CaptureError("Orientation evidence requires an enabled geometry profile.")
-        return human
     if obs is not None:
         check_stored_comparison(obs, page.page_number, profile)
+    if not rules or not rules.orientation:
+        return human
     if len(items) != 1:
         review.append(ProposalReview(reason="uncertain_orientation", source_page_id=pid))
         return human

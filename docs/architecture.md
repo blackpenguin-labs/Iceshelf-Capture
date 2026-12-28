@@ -931,22 +931,26 @@ say how much this is worth:
 The rule `skew-comparison/1` (`skew_comparison.py`) decides. A profile is *clear* when `rival` is
 below 0.25 and the angle lies inside the searched range:
 
-1. Both angles agree within 0.3°: the layout angle counts, as before. An exact 0.0 of the layout
+1. A layout angle beyond `max_skew_degrees` keeps its review and blocks the proposal as
+   `uncertain_skew`, as before. A layout angle beyond the searched range that a higher maximum
+   allows stands as well, because the profile cannot judge it.
+2. Both angles agree within 0.3°: the layout angle counts, as before. An exact 0.0 of the layout
    analysis counts only with a clear profile of at least distinctness 3.
-2. A clear profile of at least distinctness 5 counts alone. If the layout analysis measured an
-   angle other than 0.0 within 1°, distinctness 3 is enough.
-3. Otherwise no angle is recorded, with the review `Skew not measured reliably`, or `No text lines
+3. A clear profile of at least distinctness 5 counts alone. If the layout analysis measured an
+   angle other than 0.0 within 1°, distinctness 3 is enough. An angle beyond the maximum that only
+   the profile found is not recorded; its review is `Skew exceeds maximum degrees in the row profile
+   only`.
+4. Otherwise no angle is recorded, with the review `Skew not measured reliably`, or `No text lines
    for skew measurement` when the layout analysis found none.
 
-An angle beyond `max_skew_degrees` keeps its review and blocks the proposal as `uncertain_skew` when
-the layout analysis measured it. An angle that only the profile found beyond the maximum is not
-recorded; its review is `Skew exceeds maximum degrees in the row profile only`. An observation
-without an angle never blocks: `propose` adds a notice and leaves the page as it is. With a
-maximum above 12° a layout angle beyond the range of the profile stands as before.
+An observation without an angle never blocks: `propose` leaves the page as it is, and adds a notice
+when it knows the page as scanned. It knows that from the text source, so a profile without `ocr`
+gives neither a correction nor a notice, as before.
 
 The skew observation keeps both measurements in `skew_comparison`. The parent derives the angle and
 the review from them again and rejects a worker answer or a cache entry that contradicts them or
-lacks them. Stored sets from before this field stay valid.
+lacks them. `propose` and the text-layer plan reject a stored set that contradicts them. Stored sets
+from before this field stay valid.
 
 `corpus.eval_skew` measures six page kinds, clean and with blur, noise, low contrast and JPEG
 artifacts, turned by 0, 1, 2, 3, 4, 5, 7 and 10 degrees in both directions, at 200 dpi (Tesseract

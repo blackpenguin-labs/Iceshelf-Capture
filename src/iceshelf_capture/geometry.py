@@ -82,31 +82,15 @@ def expected_size(crop_box: Box, rotation: int, dpi: float) -> tuple[int, int]:
 def was_rendered(geometry: RasterGeometry) -> bool:
     """Whether a version of this package can have rendered this raster.
 
-    Its boxes are finite, its visible region has a size in single precision, and it states that
-    size. Versions before #216 rounded a side in another way and can be one pixel off, so this
-    asks for less than ``renderable``.
-    """
-    if not all(abs(value) <= MAX_SINGLE for value in (*geometry.media_box, *geometry.crop_box)):
-        return False
-    try:
-        size = expected_size(geometry.crop_box, geometry.rotation_clockwise, geometry.dpi)
-    except OverflowError:
-        return False
-    stated = (geometry.width_px, geometry.height_px)
-    return min(size) > 0 and all(abs(a - b) <= 1 for a, b in zip(stated, size, strict=True))
-
-
-def renderable(geometry: RasterGeometry) -> bool:
-    """Whether the renderer can produce this raster (``native_raster.page_geometry``).
-
-    Its boxes hold finite single-precision coordinates. It has a visible region inside the
-    MediaBox, the size that follows from the region, and no more pixels than the raster limits
-    allow.
+    Its boxes are finite. Its visible region lies inside the MediaBox and has a size in single
+    precision, and the raster states that size within the raster limits. Versions before #216
+    rounded a side in another way and can be one pixel off, so this asks for less than
+    ``renderable``.
     """
     media, crop = geometry.media_box, geometry.crop_box
-    width, height = geometry.width_px, geometry.height_px
+    stated = width, height = geometry.width_px, geometry.height_px
     if (
-        not all(abs(value) <= MAX_SINGLE and single(value) == value for value in (*media, *crop))
+        not all(abs(value) <= MAX_SINGLE for value in (*media, *crop))
         or not (media[0] <= crop[0] < crop[2] <= media[2])
         or not (media[1] <= crop[1] < crop[3] <= media[3])
         or max(width, height) > MAX_SIDE_PX
@@ -114,9 +98,25 @@ def renderable(geometry: RasterGeometry) -> bool:
     ):
         return False
     try:
-        return expected_size(crop, geometry.rotation_clockwise, geometry.dpi) == (width, height)
+        size = expected_size(crop, geometry.rotation_clockwise, geometry.dpi)
     except OverflowError:  # two valid coordinates whose distance is not one
         return False
+    return min(size) > 0 and all(abs(a - b) <= 1 for a, b in zip(stated, size, strict=True))
+
+
+def renderable(geometry: RasterGeometry) -> bool:
+    """Whether the renderer can produce this raster now (``native_raster.page_geometry``).
+
+    Its boxes hold single-precision coordinates, and its size is exactly the one that follows
+    from its region.
+    """
+    boxes = (*geometry.media_box, *geometry.crop_box)
+    size = (geometry.width_px, geometry.height_px)
+    return (
+        was_rendered(geometry)
+        and all(single(value) == value for value in boxes)
+        and expected_size(geometry.crop_box, geometry.rotation_clockwise, geometry.dpi) == size
+    )
 
 
 def tells_pixels_apart(geometry: RasterGeometry) -> bool:

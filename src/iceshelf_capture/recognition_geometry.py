@@ -107,8 +107,21 @@ def check_stored_skew(items, profile):
 def _measured(item):
     """Whether a record states something that only a rendered page shows."""
     if item.kind == "text_source":
-        return item.text_source.status != "incomplete"
-    return item.kind == "ocr_text" or (item.orientation_degrees, item.skew_degrees) != (None, None)
+        return item.text_source.page_class is not None
+    found = (item.orientation_degrees, item.orientation_confidence, item.skew_degrees)
+    return item.kind == "ocr_text" or found != (None, None, None)
+
+
+def _check_raster(rendered, stopped):
+    """All records of a page name the raster that a version of this package rendered.
+
+    The records of a page that the worker limits stopped name none and measure nothing.
+    """
+    raster = rendered[0].raster
+    if any(
+        o.raster != raster or (_measured(o) and (stopped or raster is None)) for o in rendered
+    ) or (raster is not None and (stopped or not was_rendered(raster))):
+        raise IsolationError("WORKER_PROTOCOL")
 
 
 def check_page(items, rules):
@@ -116,16 +129,14 @@ def check_page(items, rules):
 
     A page is rendered once, it is turned as its orientation proves, and the corners of its OCR
     lines show that turn. This holds for every version that stored recognition results, with or
-    without a comparison. Only the records of a page that the worker limits stopped name no
-    raster.
+    without a comparison.
     """
     rendered = [o for o in items if o.kind in ("orientation", "skew", "text_source", "ocr_text")]
-    if any(o.raster != rendered[0].raster or (o.raster is None and _measured(o)) for o in rendered):
-        raise IsolationError("WORKER_PROTOCOL")
-    if rendered and rendered[0].raster is not None and not was_rendered(rendered[0].raster):
-        raise IsolationError("WORKER_PROTOCOL")
-    orientations, skews, sources = (
-        [o for o in items if o.kind == kind] for kind in ("orientation", "skew", "text_source")
+    if rendered:
+        _check_raster(rendered, _incomplete(items))
+    orientations, skews, sources, lines = (
+        [o for o in rendered if o.kind == kind]
+        for kind in ("orientation", "skew", "text_source", "ocr_text")
     )
     if max(len(orientations), len(sources)) > 1 or (
         orientations and (rules is None or not rules.orientation)
@@ -137,15 +148,12 @@ def check_page(items, rules):
             turn = orientation_comparison.correction(orientations[0], rules)
         except ValueError:
             raise IsolationError("WORKER_PROTOCOL") from None
-    if turn is None and any(o.skew_degrees is not None for o in skews):
+    if (
+        (turn is None and any(o.skew_degrees is not None for o in skews))
+        or any(o.text_source.orientation_applied != (turn or 0) for o in sources)
+        or not all(orientation_comparison.reads_along(o, o.raster, turn or 0) for o in lines)
+    ):
         raise IsolationError("WORKER_PROTOCOL")
-    for source in sources:
-        applied = source.text_source.orientation_applied
-        if applied != (turn or 0) or any(
-            o.kind == "ocr_text" and not orientation_comparison.reads_along(o, o.raster, applied)
-            for o in items
-        ):
-            raise IsolationError("WORKER_PROTOCOL")
     return turn
 
 

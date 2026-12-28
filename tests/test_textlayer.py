@@ -212,7 +212,10 @@ def test_skip_reasons(layer_run, tmp_path, kind):
             status="not_required",
         )
     elif kind == "incomplete":
-        source["text_source"]["status"] = "incomplete"
+        source["raster"] = None  # as the parent records a page that the worker limits stopped
+        source["text_source"].update(
+            page_class=None, character_count=None, image_coverage=None, status="incomplete"
+        )
     elif kind == "not_required":
         source["text_source"].update(decision="text_layer", status="not_required")
     observed = tmp_path / "skip.json"

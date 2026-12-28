@@ -900,10 +900,10 @@ certain OSD result or without OCR is complete and cached as usual.
 
 These checks hold for every page with or without this section, in worker answers, cached results,
 and stored observations (#89). A page is rendered once, so its orientation, skew, text source, and
-OCR lines name the same raster, and its size follows from its region; only the records of a page
-that the worker limits stopped name none, and they hold no measurement. The text source names the
-turn that the orientation proves, or none when the orientation is unknown, and then there is no skew
-angle either. The corners of every OCR line show the applied turn, because the text layer takes
+OCR lines name the same raster, whose region lies inside the MediaBox and gives its size; only the
+records of a page that the worker limits stopped name none, and they hold no measurement. The text
+source names the turn that the orientation proves, or none when the orientation is unknown, and then
+there is no skew angle either. The corners of every OCR line show the applied turn, because the text layer takes
 their order as the writing direction; a raster whose page points cannot carry single pixels proves
 nothing about this order.
 

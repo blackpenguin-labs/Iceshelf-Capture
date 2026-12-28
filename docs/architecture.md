@@ -880,9 +880,10 @@ or that does not match the applied turn. It also measures the reading of the app
 the page's OCR lines: their text, confidences, and corners on the upright raster must give exactly
 the stored numbers. The other readings leave no lines behind, so their numbers are the worker's
 word. These checks hold for worker answers, for cached results, and again when `propose` or a
-text-layer plan takes up stored observations of a profile with this section. A successful worker
-answer never calls a page incomplete, and it holds a comparison only if the request allowed one. A
-stored incomplete page is taken up only as the parent records it: without lines, turn, or angle.
+text-layer plan takes up stored observations of a profile with this section; `propose` checks the
+pages it keeps, not excluded separator sheets and blank pages. A successful worker answer never
+calls a page incomplete, and it holds a comparison only if the request allowed one. A stored
+incomplete page is taken up only as the parent records it: without lines, turn, or angle.
 
 A page is read up to three times, so a job of such a profile holds one page instead of two. If it
 exceeds its time or memory limit, the parent reads the page once more without the comparison. If

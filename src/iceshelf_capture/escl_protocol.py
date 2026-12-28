@@ -205,31 +205,25 @@ def scan_settings(
     return "".join(parts).encode("utf-8")
 
 
+# Entered around each call that waits for the device; it may raise there and nowhere else.
+Waiting = Callable[[], AbstractContextManager[None]]
+
+
 class _Body:
     """The response as seen by the caller: body read failures are transport errors."""
 
-    def __init__(self, response: http.client.HTTPResponse):
-        self._response = response
+    def __init__(self, response: http.client.HTTPResponse, waiting: Waiting = nullcontext):
+        self._response, self._waiting = response, waiting
 
     def __getattr__(self, name):
         return getattr(self._response, name)
 
     def read(self, amt: int | None = None) -> bytes:
         try:
-            return self._response.read(amt)
+            with self._waiting():
+                return self._response.read(amt)
         except (OSError, http.client.HTTPException) as exc:
             raise ProtocolError(f"HTTPS request failed: {type(exc).__name__}.") from None
-
-
-def clean_up(timer, response, connection) -> None:
-    """End one request; every step can be repeated."""
-    if timer is not None:
-        timer.cancel()
-        if timer.is_alive():  # a stop signal can arrive before its start
-            timer.join()
-    if response is not None:
-        response.close()
-    connection.close()
 
 
 class Client:
@@ -309,8 +303,12 @@ class Client:
         *,
         document=False,
         sent: threading.Event | None = None,
+        waiting: Waiting = nullcontext,
     ):
-        """``sent`` is set once the device may have acted on a request that has no answer yet."""
+        """``sent`` is set once the device may have acted on a request that has no answer yet.
+
+        A stop request raises inside ``waiting`` only, so it never skips the cleanup.
+        """
         sent = threading.Event() if sent is None else sent
         timeout = self.document_timeout if document else self.timeout
         for attempt in range(self.max_attempts):
@@ -323,7 +321,8 @@ class Client:
             expired = threading.Event()
             started = time.monotonic()
             try:
-                connection.connect()
+                with waiting():
+                    connection.connect()
                 peer = connection.sock
 
                 def expire(expired=expired, peer=peer):
@@ -340,14 +339,11 @@ class Client:
                 if not hmac.compare_digest(hashlib.sha256(certificate).hexdigest(), self.pin):
                     raise ProtocolError("Device certificate pin mismatch.")
                 # connect() and pin verification precede *all* HTTP bytes.
-                sent.set()
-                connection.request(
-                    method,
-                    path,
-                    body=body,
-                    headers={"Host": self.authority, "Content-Type": "text/xml; charset=utf-8"},
-                )
-                response = connection.getresponse()
+                headers = {"Host": self.authority, "Content-Type": "text/xml; charset=utf-8"}
+                with waiting():
+                    sent.set()
+                    connection.request(method, path, body=body, headers=headers)
+                    response = connection.getresponse()
                 if response.status == 503:
                     sent.clear()
                     if attempt + 1 == self.max_attempts:
@@ -367,13 +363,14 @@ class Client:
                     timer.join()
                     response.close()
                     connection.close()
-                    time.sleep(delay)
+                    with waiting():
+                        time.sleep(delay)
                     continue
                 # Only failures before this point are transport errors. The caller's own
                 # exceptions (e.g. ENOSPC while writing a download) propagate unchanged;
                 # failures reading the body are translated by _Body.
                 entered = True
-                yield _Body(response)
+                yield _Body(response, waiting)
                 if expired.is_set():
                     raise ProtocolError("HTTPS request deadline exceeded.")
                 return
@@ -382,15 +379,16 @@ class Client:
                     raise
                 raise ProtocolError(f"HTTPS request failed: {type(exc).__name__}.") from None
             finally:
-                try:
-                    clean_up(timer, response, connection)
-                except BaseException:
-                    # A stop signal raises once at most, so the second run is complete.
-                    clean_up(timer, response, connection)
-                    raise
+                if timer is not None:
+                    timer.cancel()
+                    if timer.is_alive():  # it never ran when its start failed
+                        timer.join()
+                if response is not None:
+                    response.close()
+                connection.close()
 
-    def status(self) -> ScannerStatus:
-        with self.request("GET", "/eSCL/ScannerStatus") as response:
+    def status(self, waiting: Waiting = nullcontext) -> ScannerStatus:
+        with self.request("GET", "/eSCL/ScannerStatus", waiting=waiting) as response:
             if response.status != 200:
                 raise ProtocolError(f"ScannerStatus returned HTTP {response.status}.")
             data = response.read(XML_LIMIT + 1)
@@ -398,23 +396,18 @@ class Client:
                 raise ProtocolError("ScannerStatus XML exceeds size limit.")
             return parse_status(data)
 
-    def create(
-        self,
-        settings: bytes,
-        interruptible: Callable[[], AbstractContextManager[None]] = nullcontext,
-    ) -> str:
+    def create(self, settings: bytes, waiting: Waiting = nullcontext) -> str:
         """The validated job path; without one no DELETE can be sent safely.
 
         A failure after the device may have accepted the job says so, because nothing here
-        removes that job. That covers a stop raised inside ``interruptible``, which ends before
-        the path is returned: a later stop finds a job that the caller deletes.
+        removes that job. That covers a stop raised while the answer is awaited; a later one
+        finds a job that the caller deletes.
         """
         sent = threading.Event()
         try:
-            with (
-                interruptible(),
-                self.request("POST", "/eSCL/ScanJobs", settings, sent=sent) as response,
-            ):
+            with self.request(
+                "POST", "/eSCL/ScanJobs", settings, sent=sent, waiting=waiting
+            ) as response:
                 if response.status != 201:
                     sent.clear()  # the device answered that it created no job
                     raise ProtocolError(f"ScanJobs returned HTTP {response.status}.")

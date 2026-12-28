@@ -14,10 +14,11 @@ class StopRequested(ProtocolError):
 class StopRequest:
     """The state between a signal handler and the job it stops.
 
-    ``receive`` only records the signal, so it can arrive between any two steps without
-    skipping the job's DELETE. Blocking calls run inside ``interruptible`` and end at once;
-    everything else calls ``check`` where the job can still be accounted for. ``commit`` is the
-    last check: a signal after it no longer changes the result.
+    ``receive`` only records the signal, so it can arrive between any two steps without skipping
+    the job's DELETE. Only the calls that wait for the device or another thread run inside
+    ``interruptible`` and end at once, so no cleanup is ever cut short; everything else calls
+    ``check`` where the job can still be accounted for. ``commit`` is the last check: a signal
+    after it no longer changes the result.
     """
 
     def __init__(self) -> None:

@@ -5,21 +5,20 @@ notices it at defined points, so no signal can fall between the create answer an
 """
 
 import errno
-import http.client
-import json
 import os
 import signal
 import threading
+import time
+from contextlib import contextmanager
 
 import pytest
-from typer.testing import CliRunner
 
 from iceshelf_capture import cli_escl, escl_protocol, worker_runner
 from iceshelf_capture import escl_pull as pull_module
-from iceshelf_capture.cli import app
 from iceshelf_capture.errors import IsolationError
 from iceshelf_capture.escl_protocol import JOB_MAY_REMAIN, Client, ProtocolError
 from tests.escl_sim import EsclSimulator, e1_one_sheet, e3_panel_cancel
+from tests.escl_stop_pull import assert_stopped, pull
 from tests.thread_signals import STOP_SIGNALS
 
 pytestmark = pytest.mark.parametrize("signum", STOP_SIGNALS)
@@ -51,24 +50,6 @@ def at(monkeypatch, signum):
         monkeypatch.setattr(owner, name, signalled)
 
     return patch
-
-
-def pull(sim, roots):
-    args = ["escl-pull", sim.url, str(roots[0]), "--state", str(roots[1])]
-    args += ["--pin", sim.tls.fingerprint_sha256]
-    args += ["--isolation", "limits-only", "--poll-interval", "0.005"]
-    result = CliRunner().invoke(app, args)
-    report = json.loads(result.stdout)
-    return result.exit_code, report, [r.method for r in sim.requests]
-
-
-def assert_stopped(roots, signum, code, report):
-    assert (code, report["outcome"], report["reason"]) == (4, "failed", "transport_error"), report
-    message = f"Job interrupted by {signal.Signals(signum).name}."
-    assert report["error"].startswith(message)
-    assert report["error"].count(message) == 1
-    assert report["receipt"] is None
-    assert not list(roots[0].iterdir())
 
 
 def quarantined(report):
@@ -365,45 +346,128 @@ def test_a_failed_delete_is_reported_without_a_signal(roots, tls_material, signu
     assert (code, report["error"]) == (4, f"DELETE returned HTTP 500. {JOB_MAY_REMAIN}")
 
 
-@pytest.mark.parametrize("step", ["cancel", "close"])
-def test_during_the_cleanup_of_a_request(roots, tls_material, signum, monkeypatch, step):
-    """The deadline timer is cancelled and the connection closed, whatever the signal skips."""
-    threads, connections, closed = [], [], []
-    start, connect = escl_protocol.start_helper_thread, http.client.HTTPSConnection.connect
-    cancel, close = threading.Timer.cancel, http.client.HTTPSConnection.close
+def test_the_delete_does_not_wait_for_a_stalled_status_request(
+    roots, tls_material, signum, monkeypatch
+):
+    status, download = Client.status, pull_module.download
+    polling, deleted, waited = threading.Event(), threading.Event(), []
+
+    def stalled(client, *args):
+        if threading.current_thread() is not threading.main_thread():
+            polling.set()
+            waited.append(deleted.wait(5))
+        return status(client, *args)
+
+    def stopped(*args, **kwargs):
+        assert polling.wait(5)
+        signal.raise_signal(signum)
+        return download(*args, **kwargs)
+
+    delete = Client.delete
+
+    def deleting(client, job):
+        delete(client, job)
+        deleted.set()
+
+    monkeypatch.setattr(Client, "status", stalled)
+    monkeypatch.setattr(Client, "delete", deleting)
+    monkeypatch.setattr(pull_module, "download", stopped)
     with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+        code, report, methods = pull(sim, roots)
+    assert_stopped(roots, signum, code, report)
+    assert methods.count("DELETE") == 1
+    assert waited == [True]
 
-        def interrupt(at_step):
-            in_main = threading.current_thread() is threading.main_thread()
-            if at_step == step and in_main and any(r.method == "POST" for r in sim.requests):
-                signal.raise_signal(signum)
 
-        def started(thread):
-            threads.append(thread)
-            start(thread)
+def test_a_stop_while_the_poller_is_awaited_still_joins_it(
+    roots, tls_material, signum, monkeypatch
+):
+    status, delete, finish = Client.status, Client.delete, pull_module.Evidence.finish
+    finishing, deleted, ended = threading.Event(), threading.Event(), []
 
-        def connected(connection):
-            connections.append(connection)
-            connect(connection)
+    def stalled(client, *args):
+        if threading.current_thread() is threading.main_thread():
+            return status(client, *args)
+        assert finishing.wait(5)
+        time.sleep(0.05)  # the main thread waits for this thread by now
+        os.kill(os.getpid(), signum)
+        assert deleted.wait(5)
+        time.sleep(0.1)
+        ended.append(True)
+        return status(client, *args)
 
-        def cancelled(timer):
-            interrupt("cancel")
-            cancel(timer)
+    def awaited(evidence, *args):
+        finishing.set()
+        return finish(evidence, *args)
 
-        def closing(connection):
-            interrupt("close")
-            close(connection)
-            closed.append(connection)
+    def deleting(client, job):
+        delete(client, job)
+        deleted.set()
 
-        monkeypatch.setattr(escl_protocol, "start_helper_thread", started)
-        monkeypatch.setattr(threading.Timer, "cancel", cancelled)
-        monkeypatch.setattr(http.client.HTTPSConnection, "connect", connected)
-        monkeypatch.setattr(http.client.HTTPSConnection, "close", closing)
+    monkeypatch.setattr(Client, "status", stalled)
+    monkeypatch.setattr(Client, "delete", deleting)
+    monkeypatch.setattr(pull_module.Evidence, "finish", awaited)
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+        code, report, methods = pull(sim, roots)
+        joined = list(ended)
+    assert_stopped(roots, signum, code, report)
+    assert methods.count("DELETE") == 1
+    assert joined == [True]
+
+
+def test_a_stop_ends_the_wait_of_a_failed_job_for_the_poller(
+    roots, tls_material, signum, monkeypatch
+):
+    status, delete = Client.status, Client.delete
+    failing, deleted, waited = threading.Event(), threading.Event(), []
+
+    def stalled(client, *args):
+        if threading.current_thread() is not threading.main_thread():
+            assert failing.wait(5)
+            time.sleep(0.05)  # the main thread waits for this thread by now
+            os.kill(os.getpid(), signum)
+            waited.append(deleted.wait(5))
+        return status(client, *args)
+
+    def failed(*args):
+        failing.set()
+        raise ProtocolError("Truncated NextDocument response.")
+
+    def deleting(client, job):
+        delete(client, job)
+        deleted.set()
+
+    monkeypatch.setattr(Client, "status", stalled)
+    monkeypatch.setattr(Client, "delete", deleting)
+    monkeypatch.setattr(pull_module, "download", failed)
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
+        code, report, methods = pull(sim, roots)
+    assert_stopped(roots, signum, code, report)
+    assert methods.count("DELETE") == 1
+    assert waited == [True]
+
+
+def test_a_failed_delete_is_reported_when_the_state_cannot_be_closed(
+    roots, tls_material, at, signum, monkeypatch
+):
+    real = pull_module.layout
+
+    @contextmanager
+    def failing(*args):
+        with real(*args) as opened:
+            yield opened
+        raise OSError(errno.EIO, "synthetic")
+
+    def refused(client, job):
+        raise ProtocolError("DELETE returned HTTP 500.")
+
+    monkeypatch.setattr(pull_module, "layout", failing)
+    monkeypatch.setattr(Client, "delete", refused)
+    at(pull_module, "Evidence")
+    with EsclSimulator(e1_one_sheet(), tls_material) as sim:
         code, report, _ = pull(sim, roots)
     assert_stopped(roots, signum, code, report)
-    timers = [thread for thread in threads if isinstance(thread, threading.Timer)]
-    assert timers and all(timer.finished.is_set() for timer in timers)
-    assert connections and all(connection in closed for connection in connections)
+    assert report["error"].endswith(f"EIO {JOB_MAY_REMAIN}")
 
 
 def test_a_started_hand_over_is_finished_and_reported(roots, tls_material, at, signum):

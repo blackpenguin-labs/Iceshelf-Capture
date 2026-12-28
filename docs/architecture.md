@@ -1335,26 +1335,30 @@ stays network-free.
   URL that passed validation, also on errors, `SIGTERM`, and `SIGINT`. When that request fails
   after the device may have accepted the job (timeout, stop signal, missing or unsafe `Location`),
   no `DELETE` is sent and the error ends with `The scan job may remain on the device.` The same
-  notice ends the error when the `DELETE` itself fails.
-- **Stop signals.** The handler only records `SIGTERM` or `SIGINT`; it raises solely inside the
-  blocking requests (the first status request, the create request, and the download), at most
-  once, so a later signal does not interrupt the cleanup. The isolated inspect checks the record
-  while its worker runs and then ends the worker's process group; everywhere else the pull checks
-  it at defined points. A signal between the create answer and the download is therefore raised
+  notice ends the error when the `DELETE` itself fails, also when closing the state directories
+  fails after it.
+- **Stop signals.** The handler only records `SIGTERM` or `SIGINT`; it raises solely inside a
+  call that waits for the device or the status poller (connect, answer, body, retry delay),
+  never inside the `DELETE`, and at most once. The cleanup of a request or a download lies
+  outside these calls, so no signal cuts it short. The isolated inspect checks the record while
+  its worker runs and then ends the worker's process group; everywhere else the pull checks it
+  at defined points. A signal between the create answer and the download is therefore raised
   where the `DELETE` follows (#84). Every stop before the hand-over is reported as `failed` with
-  reason `transport_error` and the signal's name, also when it arrives during the quarantine; the
-  request log then holds a `DELETE`, or the error ends with the notice above. Completed documents
-  go to the quarantine. If the isolation itself is unavailable the reason stays
-  `inspect_unavailable`, and the error still names the signal. The hand-over starts with the last
-  check, right before its first durable receipt: from there it is finished and reported as what it
-  became. A conflict that is found before that check is no started hand-over. The CLI applies the
-  same rule once more after it has removed its handler, so a signal that arrives while the report
-  is built is named as well. A signal after that waits until the report is written and then ends
-  the process as for any other command. The helper threads (the status poller and every request's deadline timer) start with
-  both signals blocked, so the kernel delivers them only to the main thread and a blocking
-  `NextDocument` read ends at once. The `DELETE` that follows is bounded by `--timeout`, not by
-  `--document-timeout` (#210). The CLI installs the handler; a library host passes a
-  `StopRequest`, installs its `receive`, and calls `escl_pull.stopped` after removing it.
+  reason `transport_error` and the signal's name, also when it arrives during the quarantine;
+  the request log then holds a `DELETE`, or the error ends with the notice above. Completed
+  documents go to the quarantine. If the isolation itself is unavailable the reason stays
+  `inspect_unavailable`, and the error still names the signal. The hand-over starts with the
+  last check, right before its first durable receipt: from there it is finished and reported as
+  what it became. A conflict that is found before that check is no started hand-over. The CLI
+  applies the same rule once more after it has removed its handler, so a signal that arrives
+  while the report is built is named as well. A signal after that waits until the report is
+  written and then ends the process as for any other command. The helper threads (the status
+  poller and every request's deadline timer) start with both signals blocked, so the kernel
+  delivers them only to the main thread and a blocking `NextDocument` read ends at once. The
+  `DELETE` that follows is bounded by `--timeout`, not by `--document-timeout` (#210), and after
+  a stop it does not wait for a status request that is still open. The CLI installs the handler;
+  a library host passes a `StopRequest`, installs its `receive`, and calls `escl_pull.stopped`
+  after removing it.
 - **Acceptance gate.** The names that `download()` completed are the job's document evidence and
   are cross-checked against a rewound listing of `STATE/downloads` before the hand-over (#101).
   Hand over only if `JobState` is `Completed`, exactly one document arrived,

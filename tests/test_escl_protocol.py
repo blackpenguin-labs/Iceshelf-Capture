@@ -164,7 +164,7 @@ def test_traversal_job_paths_rejected(monkeypatch, path, source):
                 "Idle", "ScannerAdfEmpty", (path, "Completed", 1, None)
             ).encode()
         )
-        monkeypatch.setattr(client, "status", lambda: status)
+        monkeypatch.setattr(client, "status", lambda *_: status)
         action = Evidence(client, "/eSCL/ScanJobs/id", 1).observe
     with pytest.raises(ProtocolError, match="Unsafe job"):
         action()

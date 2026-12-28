@@ -5,7 +5,7 @@ import math
 import os
 import threading
 import time
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from pathlib import Path
 
 from iceshelf_capture import limits, pdf_io, worker_runner
@@ -19,6 +19,7 @@ from iceshelf_capture.escl_protocol import (
     Client,
     ProtocolError,
     ScanRegion,
+    Waiting,
     scan_settings,
     start_helper_thread,
 )
@@ -106,10 +107,11 @@ class Evidence:
         self.jobs: list[ObservedJob] = []
         self.errors: list[Exception] = []
         self.stop = threading.Event()
+        self.ended = threading.Event()
         self.thread = threading.Thread(target=self.poll, name="escl-status", daemon=True)
 
-    def observe(self):
-        status = self.client.status()
+    def observe(self, waiting: Waiting = nullcontext):
+        status = self.client.status(waiting)
         self.adf.append(status.adf_state)
         matches = [job for job in status.jobs if self.client.job_path(job.uri) == self.job]
         if len(matches) > 1:
@@ -125,20 +127,26 @@ class Evidence:
                 self.stop.wait(self.interval)
         except Exception as exc:
             self.errors.append(exc)
+        finally:
+            self.ended.set()
 
-    def finish(self):
+    def finish(self, waiting: Waiting = nullcontext):
         self.stop.set()
+        # Not join(): on Python 3.12 an interrupted join marks a running thread as ended.
+        with waiting():
+            self.ended.wait()
         self.thread.join()
         if self.errors:
             raise self.errors[0]
         deadline = time.monotonic() + self.client.timeout
         while True:
-            self.observe()
+            self.observe(waiting)
             if self.jobs and self.jobs[-1].state in TERMINAL:
                 return
             if time.monotonic() >= deadline:
                 raise ProtocolError("Final JobInfo did not become terminal.")
-            time.sleep(min(self.interval, max(0, deadline - time.monotonic())))
+            with waiting():
+                time.sleep(min(self.interval, max(0, deadline - time.monotonic())))
 
 
 # One job's retention bound: a rejected job keeps at most these bytes and documents.
@@ -148,10 +156,13 @@ MAX_JOB_BYTES = 128 * 1024 * 1024
 MAX_JOB_DOCUMENTS = 2
 
 
-def download(client: Client, job: str, staging: int, sizes: list[int]) -> list[str]:
+def download(
+    client: Client, job: str, staging: int, sizes: list[int], waiting: Waiting = nullcontext
+) -> list[str]:
     names = []
+    path = job + "/NextDocument"
     while True:
-        with client.request("GET", job + "/NextDocument", document=True) as response:
+        with client.request("GET", path, document=True, waiting=waiting) as response:
             if response.status == 404:
                 return names
             if response.status != 200:
@@ -273,13 +284,13 @@ def pull_job(
     region: ScanRegion = A4_REGION,
 ) -> EsclReport:
     settings = scan_settings(duplex, resolution, color, region=region)
-    with stop.interruptible():
-        initial = client.status()
+    initial = client.status(stop.interruptible)
     stop.check()
     if initial.state != "Idle" or initial.adf_state != "ScannerAdfLoaded":
         return EsclReport(outcome="refused", reason="precheck", adf_states=(initial.adf_state,))
     job = client.create(settings, stop.interruptible)
-    # From here to the DELETE a stop request is raised inside the ``try`` only (#84).
+    # From here to the DELETE a stop request is raised inside the ``try`` only (#84), and there
+    # only while a call waits: a cleanup is never cut short.
     evidence = Evidence(client, job, poll_interval)
     evidence.adf.append(initial.adf_state)
     sizes: list[int] = []
@@ -288,10 +299,9 @@ def pull_job(
     downloaded = None
     deleted = False
     try:
-        with stop.interruptible():
-            start_helper_thread(evidence.thread)
-            downloaded = download(client, job, staging, sizes)
-            evidence.finish()
+        start_helper_thread(evidence.thread)
+        downloaded = download(client, job, staging, sizes, stop.interruptible)
+        evidence.finish(stop.interruptible)
     except (CaptureError, OSError) as exc:
         error = describe(exc)
         if isinstance(exc, TooLarge):
@@ -302,14 +312,18 @@ def pull_job(
             reason = "transport_error"
     finally:
         evidence.stop.set()
+        # The DELETE is the last request of a job, unless a stop leaves no time for the poller.
         if evidence.thread.is_alive():
-            evidence.thread.join()
+            with suppress(StopRequested), stop.interruptible():
+                evidence.ended.wait()
         try:
             client.delete(job)
             deleted = True
         except (CaptureError, OSError) as exc:
             error = describe(exc)
             reason = reason or "transport_error"
+        if evidence.thread.is_alive():
+            evidence.thread.join()
     kept = "" if deleted else f" {JOB_MAY_REMAIN}"
     try:
         listed = sorted(name for name in list_directory(staging) if not name.startswith("."))
@@ -423,24 +437,32 @@ def escl_pull(
         document_timeout=document_timeout,
         max_attempts=max_attempts,
     )
-    with layout(spool, state) as (staging, handover, recovered):
-        try:
-            report = pull_job(
-                client,
-                staging,
-                handover,
-                duplex=duplex,
-                resolution=resolution,
-                color=color,
-                poll_interval=poll_interval,
-                mode=limits.DEFAULT_MODE if mode is None else mode,
-                region=region,
-                stop=stop,
-            )
-        except ProtocolError as exc:
-            error = stop.explain(str(exc))
-            report = EsclReport(outcome="failed", reason="transport_error", error=error)
-        return stopped(report.model_copy(update={"recovered": tuple(recovered)}), stop)
+    report = None
+    try:
+        with layout(spool, state) as (staging, handover, recovered):
+            try:
+                report = pull_job(
+                    client,
+                    staging,
+                    handover,
+                    duplex=duplex,
+                    resolution=resolution,
+                    color=color,
+                    poll_interval=poll_interval,
+                    mode=limits.DEFAULT_MODE if mode is None else mode,
+                    region=region,
+                    stop=stop,
+                )
+            except ProtocolError as exc:
+                error = stop.explain(str(exc))
+                report = EsclReport(outcome="failed", reason="transport_error", error=error)
+            report = report.model_copy(update={"recovered": tuple(recovered)})
+    except (CaptureError, OSError) as exc:
+        # Closing the state failed after the job: its report is lost, a job left behind is not.
+        if report is None or JOB_MAY_REMAIN not in (report.error or ""):
+            raise
+        raise ProtocolError(f"{describe(exc)} {JOB_MAY_REMAIN}") from exc
+    return stopped(report, stop)
 
 
 def escl_pull_report(*args, stop: StopRequest | None = None, **kwargs) -> EsclReport:

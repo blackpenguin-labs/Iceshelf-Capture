@@ -12,7 +12,7 @@ import pytest
 
 from iceshelf_capture.escl_pull import layout
 from tests.escl_sim import EsclSimulator, blocking_next_document, e1_one_sheet
-from tests.thread_signals import STOP_BITS, STOP_SIGNALS, tgkill, thread_status
+from tests.thread_signals import STOP_BITS, STOP_SIGNALS, still_running, tgkill, thread_status
 
 # Bound on the shutdown after the stop signal. The device answers NextDocument only after
 # 60 s and --document-timeout is 300 s by default, so an exit inside it waited for neither.
@@ -142,10 +142,14 @@ def test_a_stop_signal_at_a_helper_thread_cannot_delay_the_stop(
                 assert int(fields["SigBlk"], 16) & STOP_BITS == STOP_BITS, fields
             aimed = [tid for tid in helpers if tgkill(pid, tid, signum)]
             pending = {tid: f for tid, f in thread_status(pid).items() if tid in aimed}
+            holding = {
+                tid for tid, f in pending.items() if int(f["SigPnd"], 16) & (1 << (signum - 1))
+            }
             # The two long-lived helpers outlive the NextDocument read; neither took it.
-            assert len(pending) >= 2, pending
-            for fields in pending.values():
-                assert int(fields["SigPnd"], 16) & (1 << (signum - 1)), fields
+            assert len(holding) >= 2, pending
+            # A deadline timer of a status poll can end just now: the kernel drops its pending
+            # signals before the thread leaves /proc. Any other helper would have taken it.
+            assert not still_running(pid, set(pending) - holding), pending
             assert process.poll() is None
             process.send_signal(signum)
             assert_stopped(process, sim, signum)

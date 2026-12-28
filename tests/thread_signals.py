@@ -4,6 +4,7 @@ import ctypes
 import errno
 import os
 import signal
+import time
 from pathlib import Path
 
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)
@@ -25,6 +26,14 @@ def thread_status(pid):
         if int(fields["Threads"]):
             found[int(name)] = fields
     return found
+
+
+def still_running(pid, tids, timeout=10):
+    """Those of ``tids`` that have not ended within ``timeout`` seconds."""
+    deadline = time.monotonic() + timeout
+    while (left := set(tids) & set(thread_status(pid))) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return left
 
 
 def tgkill(pid, tid, signum):

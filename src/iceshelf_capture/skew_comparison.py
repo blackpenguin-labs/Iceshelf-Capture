@@ -29,17 +29,16 @@ RIVAL = 0.25
 def decide(found: SkewComparison, maximum: float) -> tuple[float | None, str | None]:
     """The clockwise correction and the review reason (rule ``skew-comparison/1``)."""
     layout, profile = found.layout_degrees, found.profile_degrees
+    # A layout angle beyond the maximum blocks, as it did before; no profile lifts that. Beyond
+    # its own range the profile cannot judge a layout angle, so such an angle stands.
+    if layout is not None and abs(layout) > min(maximum, PROFILE_LIMIT):
+        return layout, EXCEEDS if abs(layout) > maximum else None
     agree = layout is not None and abs(layout - profile) <= AGREEMENT + 1e-9
     clear = abs(profile) < PROFILE_LIMIT and found.rival < RIVAL
     # An exact 0.0 is also what the layout analysis answers when it could not measure.
     if agree and (layout != 0 or (clear and found.distinctness >= SUPPORTS)):
-        return layout, EXCEEDS if abs(layout) > maximum else None
+        return layout, None
     near = bool(layout) and abs(layout - profile) <= NEAR
     if clear and found.distinctness >= (SUPPORTS if near else STANDS_ALONE):
         return (None, EXCEEDS_PROFILE) if abs(profile) > maximum else (profile, None)
-    if layout is None:
-        return None, NO_LINES
-    # The profile cannot judge an angle beyond its range, so such a layout angle stays.
-    if abs(layout) > min(maximum, PROFILE_LIMIT):
-        return layout, EXCEEDS if abs(layout) > maximum else None
-    return None, UNCONFIRMED
+    return None, NO_LINES if layout is None else UNCONFIRMED

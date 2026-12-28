@@ -10,13 +10,18 @@ from pydantic import ValidationError
 
 from corpus.orientation_pages import pages
 from corpus.scansim import Distortion, simulate
-from iceshelf_capture.errors import IsolationError
+from iceshelf_capture.errors import CaptureError, IsolationError
 from iceshelf_capture.models_observation import Observation, SkewComparison
-from iceshelf_capture.models_recognition import GeometryRules, OCRRules, RecognitionProfile
+from iceshelf_capture.models_recognition import (
+    GeometryRules,
+    OCRRules,
+    OrientationComparisonRules,
+    RecognitionProfile,
+)
 from iceshelf_capture.native_skew import profile_skew
 from iceshelf_capture.proposals import propose
 from iceshelf_capture.recognition import recognize_pdf
-from iceshelf_capture.recognition_geometry import check_geometry
+from iceshelf_capture.recognition_geometry import check_geometry, check_stored_skew
 from iceshelf_capture.skew_comparison import EXCEEDS_PROFILE, NO_LINES, UNCONFIRMED, decide
 
 PROFILE = RecognitionProfile(
@@ -150,11 +155,47 @@ def skew_of_items(items):
 
 
 @pytest.mark.tessdata
+@pytest.mark.parametrize(
+    "rules",
+    [
+        GeometryRules(orientation=False),
+        GeometryRules(min_orientation_confidence=0),
+        GeometryRules(min_orientation_confidence=0, ocr_comparison=OrientationComparisonRules()),
+    ],
+)
+def test_a_stored_set_that_contradicts_its_measurements_is_no_proposal(tmp_path, rules):
+    profile = PROFILE.model_copy(update={"geometry": rules})
+    path = scanned(tmp_path, "letter", 0)
+    result = recognize_pdf(path, profile)
+    assert propose([path], [result], profile).layout.outputs[0].pages == ("1:1",)
+    altered = result.model_copy(
+        update={"observations": tuple(changed(result.observations, skew_degrees=4.0))}
+    )
+    with pytest.raises(CaptureError, match="evidence contradicts"):
+        propose([path], [altered], profile)
+    # A set from before the measurements existed has nothing to contradict.
+    old = altered.model_copy(
+        update={"observations": tuple(changed(altered.observations, skew_comparison=None))}
+    )
+    assert propose([path], [old], profile).layout.outputs[0].pages == ("1:1~4.00",)
+
+
+@pytest.mark.tessdata
 def test_only_a_skew_observation_carries_the_measurements(measured_page):
     source = next(o for o in measured_page if o.kind == "text_source")
     comparison = skew_of_items(measured_page).skew_comparison
     with pytest.raises(ValidationError, match="skew comparison"):
         Observation.model_validate(source.model_dump() | {"skew_comparison": comparison})
+
+
+@pytest.mark.tessdata
+def test_a_stored_page_has_one_skew_and_only_when_the_profile_measures_it(measured_page):
+    check_stored_skew(measured_page, PROFILE)
+    with pytest.raises(IsolationError):
+        check_stored_skew([*measured_page, skew_of_items(measured_page)], PROFILE)
+    for geometry in (None, PROFILE.geometry.model_copy(update={"skew": False})):
+        with pytest.raises(IsolationError):
+            check_stored_skew(measured_page, PROFILE.model_copy(update={"geometry": geometry}))
 
 
 @pytest.mark.tessdata

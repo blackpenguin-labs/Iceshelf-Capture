@@ -81,6 +81,22 @@ def _decided(found, rules):
     return degrees, (reason,) if reason else ()
 
 
+def check_stored_skew(items, profile):
+    """Hold the skew of a stored page to its measurements, whatever else the profile asks for."""
+    rules = profile.geometry
+    skews = [o for o in items if o.kind == "skew"]
+    if all(o.skew_comparison is None for o in skews):
+        return  # Without a skew, or from a version before #88.
+    if rules is None or not rules.skew or len(skews) != 1:
+        raise IsolationError("WORKER_PROTOCOL")
+    known = not rules.orientation or any(
+        orientation_comparison.correction(o, rules) is not None
+        for o in items
+        if o.kind == "orientation"
+    )
+    _check_skew(skews[0], rules, known, False, True)
+
+
 def check_geometry(items, profile, *, stored=False):
     rules = profile.geometry
     incomplete = any(

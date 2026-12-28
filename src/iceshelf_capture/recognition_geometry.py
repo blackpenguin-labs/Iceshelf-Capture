@@ -104,8 +104,31 @@ def check_stored_skew(items, profile):
     _check_skew(skews[0], rules, known, incomplete, True)
 
 
+def check_page(items):
+    """A page is rendered once, and the corners of its OCR lines show the turn it was read in.
+
+    This holds for every version that stored recognition results, with or without a comparison.
+    """
+    rendered = [
+        o
+        for o in items
+        if o.kind in ("orientation", "skew", "text_source", "ocr_text") and o.raster is not None
+    ]
+    if any(o.raster != rendered[0].raster for o in rendered):
+        raise IsolationError("WORKER_PROTOCOL")
+    applied = next(
+        (o.text_source.orientation_applied for o in items if o.kind == "text_source"), None
+    )
+    if applied is not None and any(
+        o.kind == "ocr_text" and not orientation_comparison.reads_along(o, o.raster, applied)
+        for o in items
+    ):
+        raise IsolationError("WORKER_PROTOCOL")
+
+
 def check_geometry(items, profile, *, stored=False):
     rules = profile.geometry
+    check_page(items)
     incomplete = _incomplete(items)
     orientations = [o for o in items if o.kind == "orientation"]
     skews = [o for o in items if o.kind == "skew"]

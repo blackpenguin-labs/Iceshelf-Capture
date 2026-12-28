@@ -27,6 +27,7 @@ from iceshelf_capture.publication import sha256
 from iceshelf_capture.recognition_cache import artifact_key, code_reader, load_page, reusable
 from iceshelf_capture.recognition_geometry import (
     check_geometry,
+    check_page,
     check_stored_skew,
     incomplete_geometry,
 )
@@ -40,6 +41,7 @@ MAX_OCR_JOB_PAGES = 2
 MAX_COMPARISON_JOB_PAGES = 1
 # After these failures the parent records the page as incomplete instead of failing the run.
 LIMIT_CODES = ("WORKER_TIMEOUT", "RESOURCE_LIMIT")
+CONTRADICTION = "Orientation evidence contradicts its comparison, its page, or the profile."
 
 
 def _estimated_pixels(page: SourcePage, dpi: float) -> int:
@@ -221,6 +223,10 @@ def check_stored_comparison(result: ObservationSet, page: int, profile) -> None:
             raise CaptureError(
                 "Skew evidence contradicts its measurements, its page, or the profile."
             ) from None
+        try:
+            check_page(items)
+        except IsolationError:
+            raise CaptureError(CONTRADICTION) from None
         return
     if not items and not covered:
         return  # The set does not cover this page; its reader reports that.
@@ -246,9 +252,7 @@ def check_stored_comparison(result: ObservationSet, page: int, profile) -> None:
         # A comparison needs an OCR profile, and that leaves exactly one text source.
         _check_ocr(single, sources[0].engine, profile)
     except IsolationError:
-        raise CaptureError(
-            "Orientation evidence contradicts its comparison, its page, or the profile."
-        ) from None
+        raise CaptureError(CONTRADICTION) from None
 
 
 def _check_reader(result: ObservationSet, reader: str | None) -> None:

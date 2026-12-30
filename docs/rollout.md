@@ -149,7 +149,9 @@ vendoring PR is reviewed and accepted separately on the host's `main`).
 
 1. Bump `version` in `pyproject.toml` whenever runtime behavior or a contract changes before
    building the wheel: Iceshelf binds inventory publication keys to the Capture version
-   ([ADR 0003](decisions/0003-smartpaper-ng-integration.md)).
+   ([ADR 0003](decisions/0003-smartpaper-ng-integration.md)). Add the section
+   "Changes in `<version>`" above in the same pull request; the
+   [release](#publish-the-release-owner) uses it as its text.
 2. Merge to Capture's `main` and select the merged `main` commit whose required CI checks
    (`scope`, `fast`, `core`, `isolation-preflight`, `docs`, and `Secret scan (gitleaks)`) passed
    as a code/release run (`scope` output `code=true`, with `core-tests`, `core-checks`,
@@ -204,6 +206,40 @@ stays, find its cause first.
 
 Record the source commit, package version, wheel file name, and SHA-256 together in the
 [release record](#3-release-record-template-capture-side).
+
+### Publish the release (owner)
+
+Every version that is handed to a host gets a tag and a GitHub release, so that a user can read
+what changed and download the same wheel. Only the owner publishes, or an agent on the owner's
+instruction for this version and commit
+([ADR 0006](decisions/0006-public-release-as-iceshelf-capture.md), decision 3). If the version
+fixes a vulnerability that is not public yet, the release waits for the owner's disclosure date
+and is published together with the advisory ([security policy](../SECURITY.md)); until then the
+section "Changes in `<version>`" and its pull request do not mention it.
+
+1. **Commit.** The tag `v<version>` names the source commit of the wheel, not the tip of `main`:
+   `main` can hold later changes under the same version.
+2. **Text.** Copy the section "Changes in `<version>`" of this document as it is at the source
+   commit. Turn its relative links into links to the files at the tag, and join wrapped lines. Add
+   the source commit, the file name, and the SHA-256 of the wheel. Save it as `notes.md`.
+3. **Files.** Attach the wheel that `scripts/build-handoff-wheel.sh` built, after its SHA-256
+   matched the CI job `handoff-wheel`. Never attach a second build with another digest.
+
+The tag must not exist yet, because `gh release create` ignores `--target` for an existing tag. The
+first command must print nothing; if it prints a tag, stop and find out where it came from.
+
+```bash
+git ls-remote --tags https://github.com/blackpenguin-labs/iceshelf-capture v<version>
+gh release create v<version> <OUTPUT_DIRECTORY>/iceshelf_capture-<version>-py3-none-any.whl \
+  --repo blackpenguin-labs/iceshelf-capture --target <SOURCE_COMMIT> --prerelease \
+  --title v<version> --notes-file notes.md
+```
+
+`--prerelease` stays while the software is in alpha. Afterwards, read back that the tag names the
+source commit, download the wheel from the release, and compare its SHA-256. A published tag is
+never moved and a published wheel never replaced; a mistake in them needs a new version. The text
+may be corrected. GitHub enforces this only while release immutability is on in the repository
+settings (an owner step), and only for releases published after that.
 
 ### Check imports and host-side vendoring (host-owned)
 
@@ -434,6 +470,7 @@ release_record:
       sha256: "<sha256 from scripts/build-handoff-wheel.sh>"
       ci_sha256: "<same sha256 from the summary of the CI job handoff-wheel, with its job ID>"
       build_tool: "scripts/build-handoff-wheel.sh (scripts/build-backend.txt, uv 0.12.23, Python 3.12.13, SOURCE_DATE_EPOCH=commit time)"
+    github_release: "<URL of the release v<version>, or NOT_PUBLISHED with the reason>"
     optional_extras_included: [] # e.g. [] for pilot; ["mail"] only if explicitly enabled
     ci_evidence:
       core_run_and_job_id: "<GitHub Actions run/job ID on source_commit>"

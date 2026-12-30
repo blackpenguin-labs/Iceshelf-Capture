@@ -221,11 +221,15 @@ section "Changes in `<version>`" and its pull request do not mention it.
    `main` can hold later changes under the same version.
 2. **Text.** Copy the section "Changes in `<version>`" of this document as it is at the source
    commit. Turn its relative links into links to the files at the tag, and join wrapped lines. Add
-   the source commit, the file name, and the SHA-256 of the wheel.
+   the source commit, the file name, and the SHA-256 of the wheel. Save it as `notes.md`.
 3. **Files.** Attach the wheel that `scripts/build-handoff-wheel.sh` built, after its SHA-256
    matched the CI job `handoff-wheel`. Never attach a second build with another digest.
 
+The tag must not exist yet, because `gh release create` ignores `--target` for an existing tag. The
+first command must print nothing; if it prints a tag, stop and find out where it came from.
+
 ```bash
+git ls-remote --tags https://github.com/blackpenguin-labs/iceshelf-capture v<version>
 gh release create v<version> <OUTPUT_DIRECTORY>/iceshelf_capture-<version>-py3-none-any.whl \
   --repo blackpenguin-labs/iceshelf-capture --target <SOURCE_COMMIT> --prerelease \
   --title v<version> --notes-file notes.md

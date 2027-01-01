@@ -23,19 +23,24 @@ smallest useful validation. Split larger future integration work before implemen
 for duplicates and related roadmap work first. Keep private documents, personal data,
 credentials, and raw prompts out of issues, PRs, and general logs.
 
-The task form also asks for two machine-readable facts that decide whether a task may be handed
-to an agent automatically. `Agent brief` names the work type, the write areas, the dependencies,
-and whether the task is blocked. `Risk` names the highest class that applies:
+The task form's `Agent brief` records the work type, permitted write areas, dependencies, and
+blocking state. For automatic intake of an implementation task, replace `Write areas: none`
+with specific repository-relative paths separated by spaces, list prerequisite issues in this
+repository as `#n` or use `Dependencies: none`, and use `Blocked: no` once work can proceed.
+If work must wait, use `Blocked: yes` and explain why in `Dependencies and open decisions`.
+The owner triages bug reports.
 
-- `no schema or CLI contract change`: the supported imports, commands, exit codes, error codes,
-  and versioned artifacts stay as they are. This is the only class that is safe for automatic
-  intake; the owner decides on every other class.
-- `compatible contract change`: a contract grows, and existing consumers and stored artifacts
-  keep working without a change.
-- `breaking contract change`: a consumer, a stored artifact, or a script has to change, so the
-  change needs a version and a migration note.
-- `destructive (deletion, host, data)`: the task deletes data or files outside its own work, or
-  changes a host.
+Select the highest applicable `Risk` class. Only `no schema or CLI contract change` is
+eligible for automatic intake, and the owner decides on the other classes.
+
+- `no schema or CLI contract change` applies when the supported imports, commands, exit codes,
+  error codes, and versioned artifacts stay as they are.
+- `compatible contract change` applies when a contract grows and existing consumers and stored
+  artifacts keep working without changes.
+- `breaking contract change` applies when a consumer, stored artifact, or script must change,
+  requiring a version and a migration note.
+- `destructive (deletion, host, data)` applies when the task deletes data or files outside its
+  own work or changes a host.
 
 Priorities: P1 = necessary next core/integration work, P2 = planned extension or targeted
 decision, P3 = optional/later extension. These are relative planning priorities, not incident

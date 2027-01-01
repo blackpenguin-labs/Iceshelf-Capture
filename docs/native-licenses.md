@@ -85,30 +85,70 @@ non-runtime rows, or version drift.
 
 ### PDFium 161 qualification pending
 
-The Linux x86-64 wheels for `pypdfium2` 5.16.0 and 5.16.1 both bundle PDFium `161.0.8216.0`
-from `sourcebuild-toolchained` with no feature flags. The `License` field and the three files in
-`licenses/LICENSES/` match 5.15.2. All 37 `License-File` entries in each candidate's `.dist-info/METADATA`
-are present under its `licenses/` directory. Compared with 5.15.2, both wheels move the libyuv
-notice from `BUILD_LICENSES/pbin_and_sbuild/libyuv.txt` to `BUILD_LICENSES/libyuv.txt`. The notice
-contents, including libyuv's, are byte-identical across the three wheels.
+On 2027-01-02, the SHA-256 of each PyPI wheel below matched the digest for its filename in the
+PyPI release metadata. The 5.15.2 digest also matches `uv.lock` at
+`c326d7f614e606e44110bd7b7000cb2a5e8835b7`, and the 5.16.0 digest matches the lock at
+`a792d56c3c7e552edd9847a91e43b8580708343a`. Each filename ends in
+`-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl`.
 
-[PR #99](https://github.com/blackpenguin-labs/Iceshelf-Capture/pull/99) carries the remaining
-5.16.0 lock update from [PR #95](https://github.com/blackpenguin-labs/Iceshelf-Capture/pull/95).
-Fresh installations of the candidate wheel on Python 3.12 and 3.14 resolved 5.16.1, which the
-existing `core-checks` range assertion rejects. Local strict worker tests for both releases
-stopped at `ISOLATION_UNAVAILABLE` because bubblewrap could not create user namespaces. The
-local preflight also found that the Tesseract data required by the suite were missing.
+| pypdfium2 | Wheel SHA-256 | Notice manifest SHA-256 |
+| --- | --- | --- |
+| 5.15.2 | `dc31aea5b0fb9fefc9b537a65f4113980b2c40798445736a7e6565bc85161e37` | `e0ae9452e0d504881e95a7098fb9e2d5fb0737d174833cc2abc517b3df670e53` |
+| 5.16.0 | `0e3db86fab2a61f32fee081bad893fd7935bf2ff48f1dadd4d38d53d27058e75` | `9ceee7cd84c6db37abe0f7af98459e2c47b2e64e2e6814019358ccb6ce960ebd` |
+| 5.16.1 | `d0267f03985910f8e43e7b59047a8e89a26c64d842c7f30e3328f560edcb2f98` | `9ceee7cd84c6db37abe0f7af98459e2c47b2e64e2e6814019358ccb6ce960ebd` |
 
-To qualify the update, use a disposable Linux checkout as an unprivileged user on a runner that
-passes `scripts/isolation-preflight.sh` and has `deu`, `eng`, `osd`, and `pdf.ttf`. Start with
-the exact candidate lock using `uv sync --locked` and run
-`ICESHELF_CAPTURE_TEST_ISOLATION=strict uv run --no-sync pytest`. To repeat with 5.16.1, sync a
-second environment from the same lock, install only `pypdfium2==5.16.1` there with
-`uv pip install --no-deps`, and invoke that environment's Python directly for the strict suite.
-Run the fresh wheel smokes on Python 3.12 and 3.14 and retain the 5.14.0 floor checks described in
-[runtime compatibility](compatibility.md#how-the-evidence-is-produced). Record successful
-qualification before updating the supported range and locked inventory on `main`. Discard the
-test environments afterward.
+All three wheels declare `BSD-3-Clause, Apache-2.0, dependency licenses` in `License` and omit
+`License-Expression`. The 37 `License-File` entries in each wheel match the files under its
+`.dist-info/licenses/` directory, including the three in `LICENSES/`. The candidates move
+`BUILD_LICENSES/pbin_and_sbuild/libyuv.txt` to `BUILD_LICENSES/libyuv.txt`. After accounting for
+that path change, all 37 files match the baseline byte-for-byte. The candidates share the same
+`pypdfium2_raw/libpdfium.so` SHA-256
+`4c90e31276e9a7121ebe4c2a36b24d24cc18fea30ea1012e42e4e07ba138a2b0` and both report
+PDFium `161.0.8216.0` from `sourcebuild-toolchained` with no feature flags. This evidence covers
+these three wheel archives. Other platform wheels, source distributions, and the completeness
+of upstream third-party notices are unverified.
+
+To reproduce the inventory, download each exact PyPI wheel with `pip download --no-deps
+--only-binary=:all:` on Linux x86-64. Pass the three wheel paths to the following Python 3.12+
+command in version order. It reads the archives without importing their packages. Compare wheel
+digests with the filenames' PyPI release digests and the table above.
+
+```bash
+python - pypdfium2-5.15.2-*.whl pypdfium2-5.16.0-*.whl pypdfium2-5.16.1-*.whl <<'PY'
+from email import policy
+from email.parser import BytesParser
+from hashlib import sha256
+from pathlib import Path
+from sys import argv
+from zipfile import ZipFile
+
+inventories = []
+for wheel in map(Path, argv[1:]):
+    with ZipFile(wheel) as archive:
+        info, = {name.split('/')[0] for name in archive.namelist() if '.dist-info/' in name}
+        metadata = BytesParser(policy=policy.default).parsebytes(archive.read(f'{info}/METADATA'))
+        prefix = f'{info}/licenses/'
+        notices = {
+            name.removeprefix(prefix): sha256(archive.read(name)).hexdigest()
+            for name in archive.namelist() if name.startswith(prefix) and not name.endswith('/')
+        }
+        assert sorted(metadata.get_all('License-File')) == sorted(notices)
+        manifest = ''.join(f'{digest}  {name}\n' for name, digest in sorted(notices.items()))
+        print(wheel.name, sha256(wheel.read_bytes()).hexdigest())
+        print(metadata['License'], metadata['License-Expression'], len(notices))
+        print('Notice manifest', sha256(manifest.encode('utf-8')).hexdigest())
+        print('PDFium binary', sha256(archive.read('pypdfium2_raw/libpdfium.so')).hexdigest())
+        print(archive.read('pypdfium2_raw/version.json').decode('utf-8').strip())
+        inventories.append(notices)
+
+baseline, first, second = inventories
+baseline['BUILD_LICENSES/libyuv.txt'] = baseline.pop('BUILD_LICENSES/pbin_and_sbuild/libyuv.txt')
+assert baseline == first == second
+PY
+```
+
+See [runtime qualification](compatibility.md#pdfium-516-qualification) for strict results and
+the native CI acceptance gate.
 
 ## System native tools and OCR data
 

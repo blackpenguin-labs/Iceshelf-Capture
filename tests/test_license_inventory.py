@@ -317,7 +317,7 @@ def _synthetic_bumped_version(current: str) -> str:
     return f"999999.{current}"
 
 
-@pytest.mark.parametrize("pkg_name", ["pikepdf", "lxml"])
+@pytest.mark.parametrize("pkg_name", ["pikepdf", "pypdfium2", "lxml"])
 def test_synthetic_runtime_version_bump_fails_naming_package_and_versions(pkg_name: str):
     """Negative case: bumping a runtime package version fails with both versions and guidance."""
     lock = copy.deepcopy(_load_lock())

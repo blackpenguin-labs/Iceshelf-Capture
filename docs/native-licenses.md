@@ -68,7 +68,7 @@ does not claim an independent line-by-line audit of every bundled upstream compo
 | `pydantic` | `2.14.4` | Direct (also via `typer`) | `MIT` (`License-Expression`) | `pydantic-2.14.4.dist-info/METADATA`, `licenses/LICENSE`. Pure Python. |
 | `pydantic-core` | `2.50.5` | Transitive (via `pydantic`; also via `typer` -> `pydantic`) | `MIT` (`License-Expression`) | `pydantic_core-2.50.5.dist-info/METADATA`, `licenses/LICENSE`. Platform wheel compiles a Rust extension (`pydantic_core/_pydantic_core.*.so`) bundling Rust crates; the wheel's crate CycloneDX SBOM is at `pydantic_core-2.50.5.dist-info/sboms/pydantic-core.cyclonedx.json` (101 components; not independently audited crate by crate). |
 | `pygments` | `2.21.0` | Transitive (via `typer` -> `rich`) | `BSD-2-Clause` (`License-Expression`) | `pygments-2.21.0.dist-info/METADATA`, `licenses/LICENSE`, `licenses/AUTHORS`. Pure Python. |
-| `pypdfium2` | `5.15.2` | Direct | `BSD-3-Clause, Apache-2.0, dependency licenses` (`License`) | `pypdfium2-5.15.2.dist-info/METADATA`, `licenses/LICENSES/` (`Apache-2.0.txt`, `BSD-3-Clause.txt`, `CC-BY-4.0.txt`). Platform wheel bundles `pypdfium2_raw/libpdfium.so` (PDFium `159.0.8149.0`, origin `sourcebuild-toolchained` in `uv.lock`; Iceshelf pins `5.14.0` / PDFium `156.0.8076.0` from `pdfium-binaries`, see [runtime compatibility](compatibility.md)); bundled PDFium and third-party native notices are under `pypdfium2-5.15.2.dist-info/licenses/BUILD_LICENSES/` (not independently audited file by file). |
+| `pypdfium2` | `5.15.2` | Direct | `BSD-3-Clause, Apache-2.0, dependency licenses` (`License`) | `pypdfium2-5.15.2.dist-info/METADATA`, `licenses/LICENSES/` (`Apache-2.0.txt`, `BSD-3-Clause.txt`, `CC-BY-4.0.txt`). The locked Linux wheel bundles `pypdfium2_raw/libpdfium.so` (PDFium `159.0.8149.0`, origin `sourcebuild-toolchained`, from `pypdfium2_raw/version.json`; see [runtime compatibility](compatibility.md)). Bundled PDFium and third-party native notices are under `pypdfium2-5.15.2.dist-info/licenses/BUILD_LICENSES/` (not independently audited file by file). |
 | `rich` | `15.0.0` | Transitive (via `typer`) | `MIT` (`License`; classifier `MIT License`) | `rich-15.0.0.dist-info/METADATA`, `licenses/LICENSE`. Pure Python. |
 | `shellingham` | `1.5.4` | Transitive (via `typer`) | `ISC License` (`License`; classifier `ISC License (ISCL)`) | `shellingham-1.5.4.dist-info/METADATA`, `shellingham-1.5.4.dist-info/LICENSE`. Pure Python. |
 | `typer` | `0.29.5` | Direct | `MIT` (`License-Expression`) | `typer-0.29.5.dist-info/METADATA`, `licenses/LICENSE`. Pure Python; vendors Click code under `typer/_click/` with its BSD-3-Clause notice at `typer/_click/LICENSE.txt`. |
@@ -82,6 +82,33 @@ does not claim an independent line-by-line audit of every bundled upstream compo
 checked separately), compares both package membership and every package's `Locked version`
 against all matching `[[package]]` entries in `uv.lock`, and fails on missing packages,
 non-runtime rows, or version drift.
+
+### PDFium 161 qualification pending
+
+The Linux x86-64 wheels for `pypdfium2` 5.16.0 and 5.16.1 both bundle PDFium `161.0.8216.0`
+from `sourcebuild-toolchained` with no feature flags. The `License` field and the three files in
+`licenses/LICENSES/` match 5.15.2. All 37 `License-File` entries in each candidate's `.dist-info/METADATA`
+are present under its `licenses/` directory. Compared with 5.15.2, both wheels move the libyuv
+notice from `BUILD_LICENSES/pbin_and_sbuild/libyuv.txt` to `BUILD_LICENSES/libyuv.txt`. The notice
+contents, including libyuv's, are byte-identical across the three wheels.
+
+[PR #99](https://github.com/blackpenguin-labs/Iceshelf-Capture/pull/99) carries the remaining
+5.16.0 lock update from [PR #95](https://github.com/blackpenguin-labs/Iceshelf-Capture/pull/95).
+Fresh installations of the candidate wheel on Python 3.12 and 3.14 resolved 5.16.1, which the
+existing `core-checks` range assertion rejects. Local strict worker tests for both releases
+stopped at `ISOLATION_UNAVAILABLE` because bubblewrap could not create user namespaces. The
+local preflight also found that the Tesseract data required by the suite were missing.
+
+To qualify the update, use a disposable Linux checkout as an unprivileged user on a runner that
+passes `scripts/isolation-preflight.sh` and has `deu`, `eng`, `osd`, and `pdf.ttf`. Start with
+the exact candidate lock using `uv sync --locked` and run
+`ICESHELF_CAPTURE_TEST_ISOLATION=strict uv run --no-sync pytest`. To repeat with 5.16.1, sync a
+second environment from the same lock, install only `pypdfium2==5.16.1` there with
+`uv pip install --no-deps`, and invoke that environment's Python directly for the strict suite.
+Run the fresh wheel smokes on Python 3.12 and 3.14 and retain the 5.14.0 floor checks described in
+[runtime compatibility](compatibility.md#how-the-evidence-is-produced). Record successful
+qualification before updating the supported range and locked inventory on `main`. Discard the
+test environments afterward.
 
 ## System native tools and OCR data
 

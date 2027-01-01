@@ -52,7 +52,9 @@ can run before Capture is installed and checks the host's isolation facilities.
   because a cap would break the universal lock of a consumer that itself has none. A newer
   Python becomes supported when it is added to the table above with evidence.
 - pypdfium2 below 5.14 or from 5.16 on. The package metadata excludes them until a full strict
-  suite run is recorded here.
+  suite run is recorded here. The 5.16.0 update proposed in #95 is held back at 5.15.2 until an
+  isolated strict-suite run for its PDFium 161 build is recorded; without that measurement the
+  combination must not be reported as supported or `ready`.
 - 0.1.0a19 and earlier together with the pypdfium2 5.15 wheels: ink measurement and text-layer
   zones fail with `WORKER_CRASH` (#185). Those versions need pypdfium2 5.14.
 - A PDFium binary of another origin (system library, own source build) or with the V8/XFA flags.
@@ -106,9 +108,9 @@ A Dependabot update of `uv.lock` inside the declared ranges is covered by step 1
 Full strict suite (`ICESHELF_CAPTURE_TEST_ISOLATION=strict`, four workers) at `0ed5ad3`, 2026-11-10, on a
 CachyOS workstation (kernel 7.3, bubblewrap 0.13.1, Tesseract 5.5.4), with pikepdf 10.17.0
 (qpdf 12.4.2), pillow 13.0.0, and pydantic 2.14.1 from the `uv.lock` of that revision. This is a
-dated record: the lock has moved since (pypdfium2 5.15.2 and pikepdf 10.18.2 since #206,
-2026-12-01), and CI runs the current lock (step 1). The three skips are the two optional ONNX
-modules and one inapplicable scale case.
+dated record: the lock has moved since (pypdfium2 5.15.2 since #206, 2026-12-01, and pikepdf
+10.19.0 since #95), and CI runs the current lock (step 1). The three skips are the two optional
+ONNX modules and one inapplicable scale case.
 
 | Python | pypdfium2 | PDFium | Result |
 | --- | --- | --- | --- |

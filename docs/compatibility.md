@@ -14,8 +14,8 @@ measurement failed (#185), because an inventory does not rasterize.
 | Platform | Linux x86-64 | CI runner (Ubuntu 24.04) and the measured hosts below |
 | Isolation | `strict` for production; `limits-only` only for trusted local input | [ADR 0002](decisions/0002-native-work-isolation.md); the whole suite runs through strict workers in CI |
 | Strict prerequisites | bubblewrap, unprivileged user namespaces, libseccomp; in containers the options of [deployment isolation](deployment-isolation.md) | `scripts/isolation-preflight.sh` in CI; bubblewrap 0.9.0 (Ubuntu 24.04) and 0.12.0 (Debian 13) on an AppArmor host, 2026-10-31; 0.13.1 on the measured workstation |
-| pypdfium2 | `>=5.14,<5.16`: 5.14.0, 5.15.0, 5.15.2 | 5.15.2 is locked and runs the full strict suite in CI. 5.14.0, the lowest admitted release and the one Iceshelf uses, runs in CI in a fresh installation pinned to it on Python 3.14; CI's other fresh installations select the newest admitted release. All three are measured below. 5.15.1 is yanked upstream |
-| PDFium binary | `pdfium-binaries` (pypdfium2 5.14.0 wheel), `sourcebuild-toolchained` (5.15 wheels) | In CI the strict suite runs the `sourcebuild-toolchained` build of the locked 5.15.2 (PDFium 159), and the pinned 5.14.0 installation runs the `pdfium-binaries` build (PDFium 156) and fails unless the ink engine records that build. Both are measured below. The binary's origin and feature flags are part of the recorded engine identity ([architecture](architecture.md#blank-pages-in-proposals-145)) |
+| pypdfium2 | `>=5.14,<5.17`: 5.14.0, 5.15.0, 5.15.2, 5.16.0 | 5.16.0 is locked and runs the full strict suite in CI. 5.14.0, the lowest admitted release and the one Iceshelf uses, runs in CI in a fresh installation pinned to it on Python 3.14; CI's other fresh installations select the newest admitted release. 5.14.0, 5.15.0, and 5.15.2 are also measured below. 5.15.1 is yanked upstream |
+| PDFium binary | `pdfium-binaries` (pypdfium2 5.14.0 wheel), `sourcebuild-toolchained` (5.15 and 5.16 wheels) | In CI the strict suite runs the `sourcebuild-toolchained` build of the locked 5.16.0 (PDFium 161), and the pinned 5.14.0 installation runs the `pdfium-binaries` build (PDFium 156) and fails unless the ink engine records that build. Both origins are measured below. The binary's origin and feature flags are part of the recorded engine identity ([architecture](architecture.md#blank-pages-in-proposals-145)) |
 | pikepdf, pillow, pydantic, typer, zxing-cpp | `pikepdf>=10.10,<11`, `pillow>=13,<14`, `pydantic>=2.12,<3`, `typer>=0.19,<1`, `zxing-cpp>=3.1.1,<4` | `uv.lock` in CI; every floor together, with pypdfium2 5.14.0, in the CI job `core-floors` (full strict suite and the examples against the installed wheel); the newest admitted releases in CI's fresh installations (inspect, ink, page image, OCR, plan, apply, receipt) |
 | packaging | `packaging>=24` | Used by the readiness checks to compare versions. `uv.lock` in CI; the floor runs in `core-floors` with the others |
 | Tesseract (OCR only) | 5.x with the language data of the profile and `osd` for orientation | The CI runner image's package; 5.5.4 on the measured workstation |
@@ -51,7 +51,7 @@ can run before Capture is installed and checks the host's isolation facilities.
 - Python below 3.12. Python above 3.14 is unverified: `requires-python` has no upper bound,
   because a cap would break the universal lock of a consumer that itself has none. A newer
   Python becomes supported when it is added to the table above with evidence.
-- pypdfium2 below 5.14 or from 5.16 on. The package metadata excludes them until a full strict
+- pypdfium2 below 5.14 or from 5.17 on. The package metadata excludes them until a full strict
   suite run is recorded here.
 - 0.1.0a19 and earlier together with the pypdfium2 5.15 wheels: ink measurement and text-layer
   zones fail with `WORKER_CRASH` (#185). Those versions need pypdfium2 5.14.

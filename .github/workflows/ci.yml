@@ -252,7 +252,7 @@ jobs:
             "$env/bin/python" "$GITHUB_WORKSPACE/examples/native_smoke.py" sample.pdf --ocr eng \
               | tee "native-$python.json"
             "$env/bin/python" -c "import sys; assert sys.version_info[:2] == tuple(map(int, '$python'.split('.')))"
-            "$env/bin/python" -c "from importlib.metadata import version; v = tuple(map(int, version('pypdfium2').split('.')[:2])); assert (5, 14) <= v < (5, 16), v"
+            "$env/bin/python" -c "from importlib.metadata import version; v = tuple(map(int, version('pypdfium2').split('.')[:2])); assert (5, 14) <= v < (5, 17), v"
             mkdir "host-$python"
             "$env/bin/python" "$GITHUB_WORKSPACE/examples/neutral_consumer.py" sample.pdf \
               "host-$python" | tee "consumer-$python.json"

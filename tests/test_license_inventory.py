@@ -304,23 +304,28 @@ def test_synthetic_lock_with_extra_runtime_package_fails_naming_it(attachment: s
         assert_runtime_inventory_covers_lock(lock, inventory)
 
 
-@pytest.mark.parametrize(
-    ("pkg_name", "bumped_version"),
-    [
-        ("pikepdf", "10.19.0"),
-        ("lxml", "6.2.0"),
-    ],
-)
-def test_synthetic_runtime_version_bump_fails_naming_package_and_versions(
-    pkg_name: str,
-    bumped_version: str,
-):
+def _synthetic_bumped_version(current: str) -> str:
+    """Derive a distinct synthetic version from ``current`` that never equals it."""
+    parts = current.split(".")
+    for index in range(len(parts) - 1, -1, -1):
+        if parts[index].isdigit():
+            bumped = list(parts)
+            bumped[index] = str(int(parts[index]) + 1)
+            candidate = ".".join(bumped)
+            assert candidate != current
+            return candidate
+    return f"999999.{current}"
+
+
+@pytest.mark.parametrize("pkg_name", ["pikepdf", "lxml"])
+def test_synthetic_runtime_version_bump_fails_naming_package_and_versions(pkg_name: str):
     """Negative case: bumping a runtime package version fails with both versions and guidance."""
     lock = copy.deepcopy(_load_lock())
     inventory = INVENTORY_FILE.read_text(encoding="utf-8")
 
     entry = next(p for p in lock["package"] if normalize_name(p["name"]) == pkg_name)
     old_version = entry["version"]
+    bumped_version = _synthetic_bumped_version(old_version)
     assert old_version != bumped_version
     entry["version"] = bumped_version
 
@@ -334,23 +339,15 @@ def test_synthetic_runtime_version_bump_fails_naming_package_and_versions(
     assert "Re-check" in message and "not edit only the version number" in message
 
 
-@pytest.mark.parametrize(
-    ("pkg_name", "bumped_version"),
-    [
-        ("aiosmtpd", "1.4.7"),
-        ("attrs", "26.2.0"),
-    ],
-)
-def test_synthetic_mail_extra_version_bump_fails_naming_package_and_versions(
-    pkg_name: str,
-    bumped_version: str,
-):
+@pytest.mark.parametrize("pkg_name", ["aiosmtpd", "attrs"])
+def test_synthetic_mail_extra_version_bump_fails_naming_package_and_versions(pkg_name: str):
     """Negative case: bumping a mail-extra package version fails with both versions and guidance."""
     lock = copy.deepcopy(_load_lock())
     inventory = INVENTORY_FILE.read_text(encoding="utf-8")
 
     entry = next(p for p in lock["package"] if normalize_name(p["name"]) == pkg_name)
     old_version = entry["version"]
+    bumped_version = _synthetic_bumped_version(old_version)
     assert old_version != bumped_version
     entry["version"] = bumped_version
 
@@ -371,7 +368,7 @@ def test_synthetic_multi_version_lock_fork_requires_every_locked_version():
 
     existing = next(p for p in lock["package"] if normalize_name(p["name"]) == "colorama")
     first_version = existing["version"]
-    second_version = "0.4.7"
+    second_version = _synthetic_bumped_version(first_version)
     assert first_version != second_version
     forked = copy.deepcopy(existing)
     forked["version"] = second_version

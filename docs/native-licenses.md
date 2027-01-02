@@ -108,13 +108,28 @@ PDFium `161.0.8216.0` from `sourcebuild-toolchained` with no feature flags. This
 these three wheel archives. Other platform wheels, source distributions, and the completeness
 of upstream third-party notices are unverified.
 
-To reproduce the inventory, download each exact PyPI wheel with `pip download --no-deps
---only-binary=:all:` on Linux x86-64. Pass the three wheel paths to the following Python 3.12+
-command in version order. It reads the archives without importing their packages. Compare wheel
-digests with the filenames' PyPI release digests and the table above.
+To reproduce the inventory, run the following in Bash as an unprivileged user on glibc-based
+Linux x86-64 (glibc 2.17 or newer) with Python 3.12+, pip, and a writable temporary directory.
+The download selects the manylinux x86-64 platform and the inventory reads the three exact
+wheel filenames without importing their packages. Compare the printed wheel digests with the
+filenames' PyPI release digests and the table above. The subshell removes its own temporary
+directory on exit, including if a download or inventory check fails, and leaves the caller's
+working directory in place.
 
 ```bash
-python - pypdfium2-5.15.2-*.whl pypdfium2-5.16.0-*.whl pypdfium2-5.16.1-*.whl <<'PY'
+(
+set -eu
+wheel_dir=$(mktemp -d)
+trap 'find "$wheel_dir" -depth -delete' EXIT
+
+for version in 5.15.2 5.16.0 5.16.1; do
+    python -m pip download --no-deps --only-binary=:all: \
+        --dest "$wheel_dir" --platform manylinux_2_17_x86_64 "pypdfium2==$version"
+done
+
+wheel_tag=py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64
+python - "$wheel_dir/pypdfium2-5.15.2-$wheel_tag.whl" \
+    "$wheel_dir/pypdfium2-5.16.0-$wheel_tag.whl" "$wheel_dir/pypdfium2-5.16.1-$wheel_tag.whl" <<'PY'
 from email import policy
 from email.parser import BytesParser
 from hashlib import sha256
@@ -145,6 +160,7 @@ baseline, first, second = inventories
 baseline['BUILD_LICENSES/libyuv.txt'] = baseline.pop('BUILD_LICENSES/pbin_and_sbuild/libyuv.txt')
 assert baseline == first == second
 PY
+)
 ```
 
 See [runtime qualification](compatibility.md#pdfium-516-qualification) for strict results and

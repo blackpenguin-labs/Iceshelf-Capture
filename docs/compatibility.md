@@ -212,8 +212,22 @@ separate virtual environment for each pin and dependency set.
    [how the evidence is produced](#how-the-evidence-is-produced) from a scratch directory with
    the virtual environment's interpreter and a synthetic `sample.pdf` from `examples/make_sample.py`.
    Repeat with a fresh installation of the Capture wheel on each Python, substituting only the
-   exact candidate wheel after resolution. Discard the environments and scratch outputs when
-   finished and return to the original checkout and its locked environment.
+   exact candidate wheel after resolution. From the scratch directory, set `capture_env` to the
+   absolute path of each environment under test and run the installed CLI:
+
+   ```bash
+   inspect_status=0
+   "$capture_env/bin/iceshelf-capture" inspect || inspect_status=$?
+   printf 'inspect exit: %s\n' "$inspect_status"
+   readiness_status=0
+   "$capture_env/bin/iceshelf-capture" readiness --json || readiness_status=$?
+   printf 'readiness exit: %s\n' "$readiness_status"
+   ```
+
+   Expect exit 2 from `inspect` with no input. For both candidate pins, expect exit 3 and
+   `not_ready` with `version_unsupported` on the PDFium check. The 5.14.0 floor control reported
+   `ready` and exited 0. Discard the environments and scratch outputs when finished and return
+   to the original checkout and its locked environment.
 
 ### Native CI acceptance
 
